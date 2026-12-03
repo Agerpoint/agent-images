@@ -69,7 +69,7 @@ its helpers to them: `log`, `die`, `apt`, `apt_update`, `apt_entries`, `apt_list
 
 | Toolset | Contents | Why it's a unit |
 | --- | --- | --- |
-| `core` | Homebrew itself; apt: build-essential, curl, ca-certificates, file, procps, zip, unzip, mandoc; Brewfile: gh, git, jq, ripgrep, tmux, age, sops, shellcheck, shfmt, actionlint, nowline, triage | Every session on every platform. The Brewfile is the Mac's session tools too, so they're defined once |
+| `core` | Homebrew itself; apt: build-essential, curl, ca-certificates, file, procps, zip, unzip, mandoc; Brewfile: gh, git (the Mac's; Linux's is apt's), jq (on Linux too, ahead of apt's, which runs only before Homebrew is on PATH), ripgrep, tmux, age, sops, shellcheck, shfmt, actionlint, nowline, triage | Every session on every platform. The Brewfile is the Mac's session tools too, so they're defined once |
 | `native` | apt: pkg-config, cmake, ninja-build, and the headers native builds look for (libssl-dev, zlib1g-dev, libffi-dev, libsqlite3-dev, libpq-dev, libbz2-dev, liblzma-dev, libreadline-dev), sqlite3, postgresql-client | The gap a no-sudo session can't fill: `cargo build` of anything on `openssl-sys`, or a Python package with a C extension and no wheel, fails without these |
 | `node` | node, pnpm | |
 | `python` | Homebrew's python, uv, ruff, pre-commit | Latest CPython for general work. Not for `gis` or `3d-gpu` (below) |
@@ -447,7 +447,8 @@ Steps for [gcp.md](gcp.md) m2, ahead of `gis` and `android`:
 - s3 (done): add `native`; drop `android` from `linux` and move the SDK into the toolset's
   `install.sh`; move session tools to the `core` Brewfile on Linux and the Mac. On
   Linux, git and jq stay in apt: Homebrew's installer needs git, and the hooks call
-  jq before Homebrew is on PATH. The Mac gains actionlint and shellcheck from the
+  jq before Homebrew is on PATH (jq has since come from Homebrew too, first on PATH
+  for sessions: the core row). The Mac gains actionlint and shellcheck from the
   shared list. `browser` now carries Playwright's whole Chromium list: it had
   left out what `android` also installs, so dropping `android` from `linux` dropped
   libnss3 and seven others. Checked by a headless Chromium screenshot in the image.
