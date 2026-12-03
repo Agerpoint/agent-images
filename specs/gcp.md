@@ -273,15 +273,19 @@ updates jobs. Enforced in three places, so one mistake doesn't open it up:
   numeric id with `ref` `refs/heads/main` and that environment, so a token from any
   other branch, pull request or fork can't get GCP credentials at all.
 - Pull requests that touch the images run a check with no push and no GCP
-  credentials. It builds every type `changed-targets.sh --all` lists (`make
-  cloud-targets`) and the orchestrator, so a new env file's image is built before
-  it reaches `main`. Each runner type is also loaded and run through `make
+  credentials. It builds the targets the pull request touches: what a push of it
+  would deploy (`changed-targets.sh` from the merge base, so a type's env file alone
+  builds no runner image, only the orchestrator that bakes `infra/gcp` in, except a new
+  type's, which is built before it reaches `main`),
+  or every target (`make cloud-targets`) when it changes the build's own machinery
+  (`scripts/cloud/pr-check.sh targets`). With nothing to build, `gate` passes on
+  `check` alone. Each runner type is also loaded and run through `make
   cloud-smoke` (the binary checks and smoke tests, `smoke pr`, as in m4), and its
   versions report goes to the run's summary and an artifact. The check runs on
   every pull request, and its `gate` job is what `main`'s ruleset requires: it
   passes when nothing the check covers changed, or when the lint, the tests and
   every image's build and smoke passed. Which paths the check covers and the
-  verdict are `scripts/cloud/pr-check.sh` (`relevant`, `gate`), where they're tested.
+  verdict are `scripts/cloud/pr-check.sh` (`relevant`, `targets`, `gate`), where they're tested.
 
 ### What a push to `main` deploys
 
@@ -664,13 +668,20 @@ Homebrew. A dispatch opens one sooner.
 Runs only on `main`: a push, a scheduled rebuild or a manual dispatch, one type at a time
 in a `concurrency` group that queues rather than cancels.
 
-Layer caching through the Actions cache (`cache-to type=gha`), not the registry, so a
-build reads nothing back from GCP. The cache holds 10 GB per repo, shared by every
-type, and CUDA's layers alone are 4 GB, so `-gpu` types build without it (owner,
-2026-11-06): about 12 to 15 minutes from scratch, measured locally for `linux-gpu`,
-and only when something they use changed. The CPU types keep their caches.
-Raising the repo's cache limit ($0.07 per GB-month over 10 GB) would let them
-cache too. Hosted runners have about 14 GB
+Layer caching through the Actions cache (`type=gha`), not the registry, so a
+build reads nothing back from GCP. Every type caches, the `-gpu` types too, which
+needs the repo's Actions cache limit above the default 10 GB (an owner setting, $0.07
+per GB-month over 10 GB): CUDA alone is 4 GB of layers, and at 10 GB the GPU types'
+entries would evict the CPU types'. The deploy reads and writes it (`cache-from`
+and `cache-to mode=max`); the pull request check (`cloud-build.yml`) reads it only
+(`CLOUD_CACHE=read` to `scripts/cloud/bake.sh`), because a write would evict `main`'s
+entries and a pull request's cache is scoped to its own ref anyway, so it falls back
+to `main`'s. `scripts/cloud/cache-args.sh <type>|orchestrator read|readwrite` is the one
+source of the settings: a scope per build target (`<type>-tools`, `<type>`,
+`orchestrator`) and, for the base, one per type (`base-<type>`, `base-gpu-<type>`),
+since each type's lock moves its base separately. The check's `run:` step gets the
+Actions runtime variables `type=gha` needs from `crazy-max/ghaction-github-runtime`;
+the deploy's `docker/bake-action` supplies them itself. Hosted runners have about 14 GB
 of free disk, so GPU builds clear the runner's preinstalled toolchains first, the
 usual step for large images.
 
@@ -710,9 +721,9 @@ set `REBUILD=weekly` unless it also brings the hourly cron back.
 | --- | --- | --- | --- |
 | Orchestrator | A minute or two | Rides `nightly` (not a type, so no env file): 04:07 Pacific, Tuesday to Saturday, after the weekday's Claude releases | Baked in, the newest at each build (no lock: `docker-bake.hcl`'s `ORCHESTRATOR_CLAUDE_VERSION`, resolved by `lock.sh orchestrator-claude`); rebuilt nightly |
 | `linux` | Minutes cached, but a moved apt snapshot rebuilds every layer | `weekly` (Owner, 2026-12-03; was `nightly`) | Self-updates |
-| `gis` | 9 GB, most of the Actions cache's 10 GB; conda-forge moves slowly | `weekly`: 05:37 Pacific, Sunday | Self-updates |
+| `gis` | 9 GB, the largest of the Actions cache's entries; conda-forge moves slowly | `weekly`: 05:37 Pacific, Sunday | Self-updates |
 | `android` | About 45 min of Packer with no layer cache, the disk capture and a smoke VM; about $0.50 in GCP | `weekly` | Self-updates |
-| `linux-gpu`, `3d-gpu` (m3) | About 12 to 15 min from scratch; `-gpu` types build without the Actions cache (CUDA is 4 GB of it) | `weekly` | Self-updates |
+| `linux-gpu`, `3d-gpu` (m3) | About 12 to 15 min from scratch, less with the Actions cache (CUDA is 4 GB of it) | `weekly` | Self-updates |
 
 The trade is build cost against how fast an image's contents move and what being
 behind costs a session. Claude, the thing that moves most, doesn't need a rebuild:
