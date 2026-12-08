@@ -1,6 +1,6 @@
 # Screen recording on mac runner VMs
 
-Status: draft, 2026-12-08. Next: the Owner's review. Owner: needed, approval.
+Status: draft, 2026-12-08, Q1 answered. Next: the Owner's approval. Owner: needed, approval.
 Handle: kestrel
 Budget: about $3 for the run (API-equivalent): s2-s4 on Sonnet high, one Opus `/code-review`, the PR driver, the s5 smoke session. Spent: none.
 
@@ -64,7 +64,10 @@ Modifies:
 - `specs/design.md`
 - `README.md`
 - `tests/sessions/mac.md`
-- `scripts/runner-once.sh` (only if Q1 is (b))
+- `scripts/runner-once.sh`
+- `Makefile`
+- `Makefile.md`
+- `.env.example`
 Removes:
 - `specs/handoffs/plan-screen-recording-kestrel.md`
 - `specs/handoffs/prompt-s1-screen-recording-kestrel.md`
@@ -113,6 +116,12 @@ Done 2026-12-08 in session_01BNKwNYJ4d5SoNzS29JRgCR; results on
   the client s1 saw prompting (`SimulatorTrampoline.xpc`): find its exact client id with
   `codesign -d` on the Xcode 27.2 bundle at build time, or fall back to granting
   Microphone to `claude` too and let s5's log say which client asked.
+- **1920x1080 display** (Q1). A `VM_DISPLAY` setting beside `VM_CPU` and `VM_MEMORY_GB`,
+  default `1920x1080`, applied with `tart set "$vm" --display` in `scripts/runner-once.sh`
+  and in the Makefile's `vm-create`, following how those two settings are read today;
+  `Makefile.md`'s variable table and `.env.example` gain the row. s1 measured
+  1024x768 at 2x (captured at 2048x1536), so expect 3840x2160 captures, an exact 2x of
+  the 1920x1080 Mac App Store preview size, which the preview job scales down.
 - **SIP check.** `grant-privacy.sh` fails the build with a clear message if
   `csrutil status` doesn't report disabled.
 
@@ -130,7 +139,8 @@ test go red (AGENTS.md "Tests that can fail"). s1 is the end-to-end red case.
   duration about 5 s, `signalstats` mean luma above a floor on every sampled frame. It
   extracts 5 frames and a contact sheet, screenshots the display after the recording to
   show no dialog, and pulls the TCC decision lines from `log show` (the request's
-  responsible client and `authValue`). Exits non-zero on any failed check.
+  responsible client and `authValue`). It also asserts the display is 1920x1080 points
+  and the capture an exact 2x of it. Exits non-zero on any failed check.
 - `ffmpeg` in `images/macos/Brewfile` (the preview job transcodes with it anyway).
 - `tests/sessions/screen-recording.md`: the session test that runs the smoke, also tries
   ffmpeg avfoundation and `simctl io recordVideo`, and commits the results under
@@ -179,3 +189,5 @@ the frames.
   `scripts/runner-once.sh` before the VM starts, which every mac session then gets (a
   bigger framebuffer, nothing else); s3's smoke asserts the size. (c) Not decided yet:
   plan as (a) and add the display change when a Mac preview is needed.
+  Answered: (b), 2026-12-08: the preview is for a Mac app. s2 and s3 carry the display
+  change.
