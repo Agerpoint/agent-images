@@ -12,8 +12,9 @@ every cloud type inherits whatever the Android image needed, and the Android ima
 inherits whatever the cloud base wanted:
 
 - Every Cloud Run image ships OpenJDK, the emulator's runtime libraries and
-  `cpu-checker`, on a platform with no KVM. The cloud `CLAUDE.md` says there's no
-  Android SDK; it doesn't mention the JDK that's there by accident.
+  `cpu-checker`, on a platform with no KVM. (Then: the cloud `CLAUDE.md` said there's no Android
+  SDK and didn't mention the JDK that's there by accident. It now holds machine
+  facts only, and the JDK is the `jvm` toolset's, listed in `versions.md`.)
 - The Android image picked up Go, Rust, protobuf, Terraform and Chromium's libraries
   in 367b823 because the cloud base wanted them.
 - A change to the Android image's package list rebuilds every Cloud Run type
@@ -360,7 +361,7 @@ tooling as PyO3 extensions, or Rust splatting like Brush). If that becomes true,
   GPU types need it.
 - **Docker in a session** (Testcontainers, `docker build`) can't work on Cloud Run.
   Repos that need it go to a Compute Engine type, as gcp.md already says for the
-  GPU fallback. Worth saying in the cloud `CLAUDE.md`.
+  GPU fallback. The cloud `CLAUDE.md` now says it.
 - **Cloud Run's GPU driver mount has OptiX and NVENC:** the first `linux-gpu`
   session test (2026-11-13) found `libnvoptix` and `libnvidia-encode` mounted,
   with compute, EGL, GLX, Vulkan and NVDEC (`agent-gpu-libs`). ffmpeg's NVENC
@@ -416,7 +417,11 @@ tooling as PyO3 extensions, or Rust splatting like Brush). If that becomes true,
   `write-claude-md.sh` replaces the template's `<!-- toolsets -->` line with them.
   The cloud and Android templates hold only what's about the machine (sudo or not,
   storage, the emulator), so the list can't claim a tool that isn't there or miss
-  one that is.
+  one that is. A toolset has a fragment only for what `which` and `versions.md` can't
+  tell: a trap, a location or variable the model wouldn't guess, or a limit. A bare
+  "this tool is installed" is inventory, and `versions.md`'s (`core`, `go`, `rust`,
+  `jvm`, `native`, `proto` and `android-rust` have none; `write-claude-md.sh` skips a
+  toolset without one). See [runner-claude-md.md](runner-claude-md.md).
 
 ## Renames
 
