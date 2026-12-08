@@ -46,6 +46,7 @@ debugging. Dotted arrows are independent gates.
 | `RUNNER_LABEL_PREFIX` | this Mac's `LocalHostName` | Runner label and guest hostname: `<prefix>-<vm>`; the host runner's label is `<prefix>-host` |
 | `VM_BOOT_TIMEOUT` | `300` | Seconds `vm-configure` waits for the guest agent |
 | `VM_CPU` / `VM_MEMORY_GB` | `4` / `12` (Linux: `6` / `24`) | runner VMs, `vm-create` |
+| `VM_DISPLAY` | `1920x1080` | macOS runner VMs, `vm-create`: the display size in points (`tart set --display`). The framebuffer is 2x it, so screen captures are 3840x2160, an exact 2x of the 1920x1080 Mac App Store preview size |
 | `DIR` | where make started (`$(PWD)`, which `make -C` keeps) | `host-runner-run`, `host-runner-install`: the context directory |
 | `HOST_RUNNER_HEALTH_PORT` | `8081` | The host runner's `/healthz` |
 | `HOST_CLAUDE_CONFIG_DIR` | `CLAUDE_CONFIG_DIR`, else `~/.claude` | The host runner's Claude config directory (session config, lock account); `~/` or an absolute path. Read at `host-runner-run`/`-install` time from the command line or `.env` |
@@ -122,7 +123,7 @@ context), which keeps a second one from starting. LaunchAgent logs:
 | --- | --- |
 | `image-pull` | `tart pull $(IMAGE_REF)` on run hosts |
 | `image-prune` | `tart prune --entries caches --space-budget $(TART_CACHE_GB)` (default 200 GB). Each newer base image `make build` pulls adds ~80 GB to the cache; this drops the least recently used |
-| `vm-create` | `tart clone` then `tart set --cpu --memory` |
+| `vm-create` | `tart clone` then `tart set --cpu --memory --display` |
 | `vm-start` | `tart run --no-graphics` in the background; log in `build/logs/` |
 | `vm-configure` | `scripts/vm-configure.sh`: hostname, secrets, `runner.env`, runner restart. Idempotent |
 | `vm-up` | `vm-start` + `vm-configure` |

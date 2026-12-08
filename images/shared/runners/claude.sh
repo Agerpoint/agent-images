@@ -35,6 +35,14 @@
 #   CLAUDE_BASE_DIR         ~/workspace (default): where repos are checked out.
 #   CLAUDE_HEALTH_PORT      The runner's /healthz port. Empty (default) = 8080.
 #   CLAUDE_UPGRADE          true (default) = upgrade Claude Code before starting.
+#   CLAUDE_GRANT_TCC        true (default) = on macOS, grant this `claude` binary the
+#                           privacy permissions session commands need (screen
+#                           recording, UI automation) before starting, if the image
+#                           has ~/bin/agent-grant-tcc. macOS holds the runner's
+#                           `claude` responsible for every session command, and its
+#                           path changes with each release, so it can't be granted at
+#                           build time. The host runner sets false: that Mac is the
+#                           Owner's own, not a throwaway VM.
 # Secret: ~/.claude-runner/environment-secret (mode 600), or
 # SELF_HOSTED_RUNNER_ENVIRONMENT_SECRET when set (the host runner,
 # scripts/host-runner-run.sh, which runs this script on a Mac rather than a VM).
@@ -49,6 +57,7 @@ readonly secret_file="$HOME/.claude-runner/environment-secret"
 : "${CLAUDE_BASE_DIR:=$HOME/workspace}"
 : "${CLAUDE_HEALTH_PORT:=}"
 : "${CLAUDE_UPGRADE:=true}"
+: "${CLAUDE_GRANT_TCC:=true}"
 : "${CLAUDE_USE_GIT_PROXY:=true}"
 : "${CLAUDE_PUSH_OUTCOME_ON_RELEASE:=auto}"
 : "${CLAUDE_CONFIGURE_GIT:=true}"
@@ -61,6 +70,7 @@ readonly secret_file="$HOME/.claude-runner/environment-secret"
 
 log() { printf '%s claude-runner: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 warn() { log "$@" >&2; }
+claude_path() { realpath "$(command -v claude)"; }
 
 if [[ -z "${SELF_HOSTED_RUNNER_ENVIRONMENT_SECRET:-}" && ! -s "$secret_file" ]]; then
 	warn "missing $secret_file; run make vm-configure"
@@ -82,7 +92,7 @@ elif [[ "$(uname -s)" == "Darwin" ]]; then
 	# from the Internet, are you sure you want to open it?" at the next launch,
 	# and nobody at the VM's screen answers. Homebrew 5 dropped --no-quarantine;
 	# clear the flag here, which also covers the copy the image build installed.
-	claude_bin="$(realpath "$(command -v claude)")"
+	claude_bin="$(claude_path)"
 	if xattr -p com.apple.quarantine "$claude_bin" >/dev/null 2>&1; then
 		xattr -d com.apple.quarantine "$claude_bin" || warn "couldn't clear quarantine on $claude_bin; launch may prompt"
 	fi
@@ -90,6 +100,17 @@ else
 	claude update 2>&1 || warn "claude update failed; continuing"
 fi
 log "claude $(claude --version)"
+
+# macOS: the privacy grants for this claude binary, after the upgrade so the path
+# is the new one, and before the runner starts so tccd has no cached decision for
+# the process it launches. Only where the image provides the helper (the host
+# runner's Mac doesn't), and CLAUDE_GRANT_TCC=false is a second lock on that.
+# A failure shouldn't keep the runner from serving sessions that don't need it.
+grant_tcc="$HOME/bin/agent-grant-tcc"
+if [[ "$(uname -s)" == "Darwin" && "$CLAUDE_GRANT_TCC" == "true" && -x "$grant_tcc" ]]; then
+	claude_bin="$(claude_path)"
+	"$grant_tcc" "$claude_bin" || warn "couldn't grant privacy permissions to $claude_bin; screen recording and UI automation will prompt"
+fi
 
 # Devices the image provides. A missing device shouldn't keep the runner from
 # serving sessions that don't need one.

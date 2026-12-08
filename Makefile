@@ -67,6 +67,8 @@ VM_MEMORY_GB ?= 24
 else
 VM_CPU ?= 4
 VM_MEMORY_GB ?= 12
+# Points, as `tart set --display` takes them; the Retina framebuffer is twice it.
+VM_DISPLAY ?= 1920x1080
 endif
 LOG_LINES ?= 100
 TART_CACHE_GB ?= 200
@@ -249,11 +251,11 @@ image-prune: ## Shrink Tart's image cache (old base images) to TART_CACHE_GB (de
 	$(require_macos)
 	tart prune --entries caches --space-budget $(TART_CACHE_GB)
 
-vm-create: ## Clone IMAGE_REF into a VM and size it: VM=debug-1 [VM_CPU=4 VM_MEMORY_GB=12]
+vm-create: ## Clone IMAGE_REF into a VM and size it: VM=debug-1 [VM_CPU=4 VM_MEMORY_GB=12 VM_DISPLAY=1920x1080]
 	$(require_macos)
 	$(require_manual_vm)
 	tart clone $(IMAGE_REF) $(VM)
-	tart set $(VM) --cpu $(VM_CPU) --memory $$(( $(VM_MEMORY_GB) * 1024 ))
+	tart set $(VM) --cpu $(VM_CPU) --memory $$(( $(VM_MEMORY_GB) * 1024 )) --display $(VM_DISPLAY)
 
 vm-start: ## Start a VM headless: VM=debug-1. Max two macOS VMs run at once
 	$(require_macos)

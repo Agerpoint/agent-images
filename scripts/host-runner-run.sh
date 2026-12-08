@@ -69,8 +69,12 @@ host_name="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
 : "${CLAUDE_BASE_DIR:=$HOME/agent-host-workspace}"
 CLAUDE_HEALTH_PORT="$(setting HOST_RUNNER_HEALTH_PORT 8081)"
 CLAUDE_UPGRADE=false
+# claude.sh grants the privacy permissions (screen recording, UI automation) to
+# any code a session runs, on the VM images only. This Mac is the Owner's own, so
+# never here, whatever helper the Mac happens to have in ~/bin.
+CLAUDE_GRANT_TCC=false
 export CLAUDE_USE_GIT_PROXY CLAUDE_CONFIGURE_GIT CLAUDE_LOCK_TO_ACCOUNT RUNNER_LABEL \
-	CLAUDE_BASE_DIR CLAUDE_HEALTH_PORT CLAUDE_UPGRADE
+	CLAUDE_BASE_DIR CLAUDE_HEALTH_PORT CLAUDE_UPGRADE CLAUDE_GRANT_TCC
 # The runner seeds each session's own CLAUDE_CONFIG_DIR from this.
 export SELF_HOSTED_RUNNER_HOST_CONFIG_DIR="$config_dir"
 unset CLAUDE_CONFIG_DIR
