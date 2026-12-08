@@ -123,7 +123,7 @@ context), which keeps a second one from starting. LaunchAgent logs:
 | --- | --- |
 | `image-pull` | `tart pull $(IMAGE_REF)` on run hosts |
 | `image-prune` | `tart prune --entries caches --space-budget $(TART_CACHE_GB)` (default 200 GB). Each newer base image `make build` pulls adds ~80 GB to the cache; this drops the least recently used |
-| `vm-create` | `tart clone` then `tart set --cpu --memory` |
+| `vm-create` | `tart clone` then `tart set --cpu --memory --display` |
 | `vm-start` | `tart run --no-graphics` in the background; log in `build/logs/` |
 | `vm-configure` | `scripts/vm-configure.sh`: hostname, secrets, `runner.env`, runner restart. Idempotent |
 | `vm-up` | `vm-start` + `vm-configure` |

@@ -164,8 +164,12 @@ fi
 
 # What tccd decided: every line of the screen-capture request(s), by message id.
 # Not a pass/fail on its own (the log may not hold it), but a denial is a fail.
-sudo log show --last 3m --style compact --predicate 'subsystem == "com.apple.TCC"' 2>/dev/null |
-	tee "$out_dir/tcc-all.log" >/dev/null || note "couldn't read the TCC log"
+tcc_log_read=yes
+if ! sudo log show --last 3m --style compact --predicate 'subsystem == "com.apple.TCC"' 2>/dev/null |
+	tee "$out_dir/tcc-all.log" >/dev/null; then
+	tcc_log_read=no
+	note "couldn't read the TCC log"
+fi
 grep 'kTCCServiceScreenCapture' "$out_dir/tcc-all.log" | grep -o 'msgID=[0-9.]*' | sort -u >"$out_dir/tcc-ids.txt"
 grep -F -f "$out_dir/tcc-ids.txt" "$out_dir/tcc-all.log" >"$out_dir/tcc.log" 2>/dev/null || : >"$out_dir/tcc.log"
 rm -f "$out_dir/tcc-ids.txt"
@@ -174,7 +178,11 @@ if grep -q 'authValue=0' "$out_dir/tcc.log"; then
 elif [[ -s "$out_dir/tcc.log" ]]; then
 	check tcc-decision pass "$(grep -o 'authValue=[0-9]*' "$out_dir/tcc.log" | sort | uniq -c | tr -s ' \n' ' ')"
 else
-	check tcc-decision pass "no screen-capture request in the last 3 minutes of the TCC log (tccd may have cached the grant)"
+	if [[ "$tcc_log_read" == yes ]]; then
+		check tcc-decision pass "no screen-capture request in the last 3 minutes of the TCC log (tccd may have cached the grant)"
+	else
+		check tcc-decision fail "the TCC log couldn't be read, so no decision was seen"
+	fi
 fi
 
 if ((failures > 0)); then

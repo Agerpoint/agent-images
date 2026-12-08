@@ -48,7 +48,7 @@ if [[ -n "$developer_dir" ]]; then
 fi
 trampoline_id=""
 if [[ -n "$trampoline" ]]; then
-	trampoline_id="$(codesign -d --verbose=2 "$trampoline" 2>&1 | sed -n 's/^Identifier=//p' | head -n 1)"
+	trampoline_id="$(codesign -d --verbose=2 "$trampoline" 2>&1 | sed -n 's/^Identifier=//p' | head -n 1)" || true
 fi
 if [[ -n "$trampoline_id" ]]; then
 	log "SimulatorTrampoline.xpc is $trampoline_id ($trampoline)"

@@ -161,8 +161,14 @@ fi
 
 user_db="$(find_user_database)"
 # AGENT_TCC_SYSTEM_DB is the unit test's seam; nothing else sets it.
-for db in "${AGENT_TCC_SYSTEM_DB:-/Library/Application Support/com.apple.TCC/TCC.db}" "$user_db"; do
-	has_csreq_column="$(check_schema "$db")"
+system_db="${AGENT_TCC_SYSTEM_DB:-/Library/Application Support/com.apple.TCC/TCC.db}"
+# Both schemas first, so a table this script can't write fails before either
+# database is touched, not after one has the rows.
+csreq_in_system_db="$(check_schema "$system_db")"
+csreq_in_user_db="$(check_schema "$user_db")"
+for db in "$system_db" "$user_db"; do
+	has_csreq_column="$csreq_in_system_db"
+	[[ "$db" != "$user_db" ]] || has_csreq_column="$csreq_in_user_db"
 	columns="service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier"
 	values="$(
 		IFS=,

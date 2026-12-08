@@ -136,7 +136,7 @@ class GrantTccTests(unittest.TestCase):
         result = self.grant(str(self.program))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no auth_version column", result.stderr)
-        self.assertEqual(self.rows(self.user_db, str(self.program)), [])
+        self.assertEqual(self.rows(self.system_db, str(self.program)), [], "no half-applied grant")
 
     def test_a_new_required_column_fails_the_build_naming_it(self):
         self.make_db(self.user_db, ACCESS_SCHEMA.replace("flags INTEGER,", "flags INTEGER, quota INTEGER NOT NULL,"))

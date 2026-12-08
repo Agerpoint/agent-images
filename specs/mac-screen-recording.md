@@ -89,7 +89,7 @@ it with frames.
 
 Done 2026-12-08 in session_01BNKwNYJ4d5SoNzS29JRgCR; results on
 `claude/eloquent-fermi-iyp2zo` (see Goal). Its prompt was
-`specs/handoffs/prompt-s1-screen-recording-kestrel.md`.
+`specs/handoffs/prompt-s1-screen-recording-kestrel.md` (removed in s4; in the branch history).
 
 #### ✅ s2 - [exec] Grant the runner's `claude` at runner start
 
