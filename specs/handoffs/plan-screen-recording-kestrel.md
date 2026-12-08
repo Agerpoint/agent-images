@@ -1,6 +1,6 @@
 # Plan: screen recording without a prompt on the mac image
 
-Status: scope decided (A); s1 handed to a `mac` runner session, waiting on its results. Branch `claude/upbeat-lamport-r556pz`.
+Status: s1 done (cause found, plan revised below); s2 waits on the Owner's go. Branch `claude/upbeat-lamport-r556pz`.
 
 ## Goal
 
@@ -33,20 +33,37 @@ The premise "SIP is on and nothing grants Screen Recording" doesn't match the re
   `com.agent-images.runner`, so `sshd-keygen-wrapper` only matters to Packer's build SSH.
   `tart exec` runs under `tart-guest-agent`, which Cirrus already grants.
 
-## Likely cause (hypothesis, s1 confirms or kills it)
+## Cause (s1, 2026-12-08)
 
-The grant names the wrong responsible process. The LaunchAgent runs
-`/bin/zsh -l -c 'exec "$HOME/bin/agent-runner"'`, and the chain execs all the way down:
-zsh → `agent-runner` (bash) → `claude.sh` (bash) → `exec claude`. The launchd job's pid
-ends up running the `claude` binary, so TCC attributes every session command to `claude`,
-not `/bin/zsh`. The grant and the replayd entry never match. Worse, `claude` moves path
-on every VM start (`brew upgrade --cask` / `claude update` in `runners/claude.sh`), so
-granting it by path would break on the next release.
+Results: `tests/sessions/results/mac/20261208T082510Z-screen-recording/` on
+`claude/eloquent-fermi-iyp2zo` (macOS 27.2, Xcode 27.2, Claude Code 2.1.337, SIP off).
 
-If that holds, the fix is to keep `/bin/zsh` as the long-lived responsible process (no
-`exec` at the top of the chain), not to add rows for screencapture, ffmpeg, bash and
-xcodebuild. Children inherit the responsible process, so per-tool rows are unnecessary
-for anything a session starts.
+tccd holds `claude` responsible for every session command: `identifier=com.anthropic.claude-code`,
+`responsible_path=/opt/homebrew/Caskroom/claude-code@latest/2.1.337/claude`. The runner
+process (`claude self-hosted-runner`) is responsible for itself, though bash
+`agent-runner` is its parent, and the session and its shells inherit it. The binary
+carries a `macDisclaimResponsibility` option, so `claude` disclaims on purpose. No row
+names `claude`, so screencapture and ffmpeg are denied (`authReason 5`) and tccd puts a
+Screen Recording dialog on screen.
+
+My exec hypothesis was wrong: a LaunchAgent running `/bin/zsh -c 'exec screencapture ...'`
+is still attributed to `/bin/zsh` and records fine, so changing the LaunchAgent fixes
+nothing. Grants to `/bin/zsh` do work for anything launchd starts that way (6a, 6b).
+
+Consequences:
+
+- **Every `/bin/zsh` grant is dead for sessions**, not just Screen Recording.
+  Accessibility, synthetic input and Automation from a session are checked as `claude`
+  too, so design §3's UI-testing grants have never applied to session commands.
+- `claude` moves path on every release (`brew upgrade --cask` at each VM start), so a
+  path row written at build time goes stale.
+- `simctl io recordVideo` needs no TCC and recorded a real, non-black video (device
+  resolution, frames only on change).
+- Xcode 27.2 ships `DeviceHub.app` (`com.apple.dt.Devices`) instead of `Simulator.app`;
+  the Automation grant for `com.apple.iphonesimulator` targets an app that's gone.
+- A microphone prompt for `SimulatorTrampoline.xpc` sits on screen; nothing grants
+  Microphone. It would land in a preview.
+- ffmpeg avfoundation ignores SIGTERM when stuck; use `timeout -k`.
 
 ## Scope decision: no separate image (decided: A, 2026-12-08)
 
@@ -84,37 +101,45 @@ Prompt: `specs/handoffs/prompt-s1-screen-recording-kestrel.md`. It also probes t
 hypothesis directly (a throwaway LaunchAgent with zsh kept as parent vs. exec'd) and
 tries `simctl io recordVideo`, which needs no TCC.
 
-#### s2 - Fix the grant [deep]
+#### s2 - Grant the runner's `claude` [deep]
 
-Depends on s1. If the hypothesis holds:
+Revised after s1. Not started; waiting on the Owner's go.
 
-- LaunchAgent keeps `/bin/zsh` as the parent instead of exec'ing. zsh doesn't forward
-  SIGTERM, so it needs a trap that forwards TERM to the runner and waits, or launchd's
-  stop stops draining (the 120 s `ExitTimeOut` exists for the push-on-stop). Test the
-  stop path, not just the start.
-- Rows get a real `csreq` computed in the guest at build time (`codesign -d -r-` →
-  `csreq -r- -b`), e.g. `identifier "com.apple.zsh" and anchor apple`. NULL works today
-  for Cirrus, but a pinned requirement costs one line per client and survives schema
-  tightening. Read the column list from the live table, don't hardcode it.
-- `grant-privacy.sh` fails the build loudly if `csrutil status` isn't disabled, instead
-  of the sqlite error it'd hit today if Cirrus ever turned SIP back on.
-- Keep the replayd entry keyed to the same responsible path.
+- **Runtime grant at runner start.** A macOS-only helper (`images/macos/files/agent-grant-runner-tcc.sh`,
+  installed as `~/bin/agent-grant-runner-tcc`) runs from `runners/claude.sh` after the
+  cask upgrade and before `exec claude`. It writes, into both TCC databases, the same
+  services the image grants `/bin/zsh` for `realpath "$(command -v claude)"` (client_type 1),
+  with a `csreq` taken from the binary (`codesign -d -r-` → `csreq -b`, so the row only
+  matches Anthropic's signed build), and adds that path to replayd's
+  `ScreenCaptureApprovals.plist`. Same mechanism s1 proved for `/bin/zsh`; only the client
+  changes. The runner does it (passwordless sudo, SIP off per decision A); a session
+  never needs to. A failure warns and the runner still starts.
+- **One source for the grant list.** `grant-privacy.sh` and the new helper read the
+  services, Automation targets and database lookup from one file (AGENTS.md "One source
+  per fact").
+- **Microphone and DeviceHub.** Add `com.apple.dt.Devices` to the Automation targets
+  (keep the old id while older Xcodes exist). Grant Microphone to the client s3's log
+  names for `SimulatorTrampoline.xpc` (s1 didn't commit `tcc.log`, so it's unknown yet).
+- `grant-privacy.sh` fails loudly if `csrutil status` isn't disabled.
+- Not doing: the LaunchAgent no-exec change (s1 showed it changes nothing).
 
-If s1 says otherwise (e.g. macOS 27 rejects path clients for Screen Recording and wants
-an app bundle, per the 26 Settings change you mentioned), the fallback is a tiny signed
-launcher `.app` as the LaunchAgent's program, granted by bundle id. Bigger; back to you
-before building it.
+Possible simplification once s3 passes: a build-time row by identifier
+(`com.anthropic.claude-code`, client_type 0, the same csreq) would survive updates
+without the runtime step, if tccd matches a bare signed binary that way. Untested; one
+experiment, not in this PR.
 
-Test that can fail: the s3 smoke with the s2 change reverted must show the prompt or
-denial (AGENTS.md "Tests that can fail").
+Test that can fail: s1 is the red case (no `claude` row: denied, dialog on screen). s3
+on the rebuilt image must go green, and its log must show the `claude` row being the
+one that allowed it.
 
 #### s3 - Smoke: record, check, extract frames [exec]
 
 `images/macos/files/agent-screen-smoke.sh`, run from the session test: put something
-moving on screen (Simulator, or a window with a clock), `screencapture -v -V 5 out.mov`,
+moving on screen (DeviceHub with a booted simulator, or a window with a clock), `screencapture -v -V 5 out.mov`,
 then check the file is non-empty, `ffprobe` duration ≈ 5 s, and ffmpeg `signalstats`
 mean luma above a floor on every sampled frame (non-black); extract 5 frames as PNG and
-a contact sheet. Also screenshot the display mid-run to prove no dialog showed. Adds
+a contact sheet. Also screenshot the display mid-run to prove no dialog showed, and
+commit the TCC decision lines (from `log show`) proving the `claude` row allowed it. Adds
 `ffmpeg` to `images/macos/Brewfile` (the preview job needs it to transcode anyway).
 
 Done when: on a fresh VM from the rebuilt image, the smoke passes and the frames are in
