@@ -22,7 +22,8 @@ readonly work_order="$runner_dir/work-order"
 image_ref="$(setting IMAGE_REF agent-macos)"
 cpu="$(setting VM_CPU 4)"
 memory_gb="$(setting VM_MEMORY_GB 12)"
-readonly image_ref cpu memory_gb
+display="$(setting VM_DISPLAY 1920x1080)"
+readonly image_ref cpu memory_gb display
 
 [[ -d "$runner_dir" ]] || die "$vm: not claimed (no $runner_dir)"
 printf '%s\n' "$$" >"$runner_dir/pid"
@@ -68,7 +69,7 @@ stream_guest_logs() {
 
 log "$vm: cloning $image_ref"
 tart clone "$image_ref" "$vm"
-tart set "$vm" --cpu "$cpu" --memory "$((memory_gb * 1024))"
+tart set "$vm" --cpu "$cpu" --memory "$((memory_gb * 1024))" --display "$display"
 
 tart run --no-graphics "$vm" >>"$AGENT_IMAGES_LOG_DIR/$vm.tart.out" 2>>"$AGENT_IMAGES_LOG_DIR/$vm.tart.err" &
 tart_pid=$!

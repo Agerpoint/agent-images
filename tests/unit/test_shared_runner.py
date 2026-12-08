@@ -160,6 +160,71 @@ class ClaudeShTests(unittest.TestCase):
         self.assertIn("claude update failed; continuing", result.stderr)
         self.assertEqual(runner_argv(self.out)[0], "self-hosted-runner")
 
+    # The privacy grant for this claude binary (specs/mac-screen-recording.md).
+
+    def install_fake_grant_helper(self):
+        """~/bin/agent-grant-tcc: records its argv and what had happened by then
+        (the cask upgrade ran, the runner not yet), then exits $FAKE_GRANT_STATUS."""
+        write_executable(
+            self.home / "bin/agent-grant-tcc",
+            'upgraded=no; [[ -e "$FAKE_OUT/brew.calls" ]] && upgraded=yes\n'
+            'started=no; [[ -e "$FAKE_OUT/runner.argv" ]] && started=yes\n'
+            'echo "$* upgraded=$upgraded runner_started=$started" >>"$FAKE_OUT/grant.calls"\n'
+            'exit "${FAKE_GRANT_STATUS:-0}"\n',
+        )
+
+    def test_macos_grants_the_real_claude_path_after_the_upgrade_before_the_runner(self):
+        self.install_fake_grant_helper()
+        result = self.run_claude_sh(FAKE_UNAME="Darwin")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.calls("grant"), [f"{self.fake_bin / 'claude'} upgraded=yes runner_started=no"]
+        )
+        self.assertNotIn("privacy", result.stderr, "a good grant is quiet")
+        self.assertEqual(runner_argv(self.out)[0], "self-hosted-runner")
+
+    def test_macos_grants_even_when_the_upgrade_is_off(self):
+        self.install_fake_grant_helper()
+        result = self.run_claude_sh(FAKE_UNAME="Darwin", CLAUDE_UPGRADE="false")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.calls("grant"), [f"{self.fake_bin / 'claude'} upgraded=no runner_started=no"]
+        )
+
+    def test_a_failed_grant_warns_and_still_starts_the_runner(self):
+        self.install_fake_grant_helper()
+        result = self.run_claude_sh(FAKE_UNAME="Darwin", FAKE_GRANT_STATUS="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("couldn't grant privacy permissions", result.stderr)
+        self.assertEqual(runner_argv(self.out)[0], "self-hosted-runner")
+
+    def test_the_grant_never_runs_on_linux(self):
+        self.install_fake_grant_helper()
+        result = self.run_claude_sh(FAKE_UNAME="Linux")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("grant"), [])
+
+    def test_the_grant_never_runs_when_turned_off(self):
+        """The host runner's lock (scripts/host-runner-run.sh): the Owner's own Mac."""
+        self.install_fake_grant_helper()
+        result = self.run_claude_sh(FAKE_UNAME="Darwin", CLAUDE_GRANT_TCC="false")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("grant"), [])
+
+    def test_no_helper_means_no_grant_and_no_warning(self):
+        """A Mac that isn't one of the VM images has no ~/bin/agent-grant-tcc."""
+        result = self.run_claude_sh(FAKE_UNAME="Darwin")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("privacy", result.stderr)
+
+    def test_the_host_runner_turns_the_grant_off(self):
+        """host-runner-run.sh runs claude.sh as the Owner on the Owner's Mac; it
+        can't be run here (Keychain, launchd), so check that it exports the lock."""
+        script = (REPO / "scripts/host-runner-run.sh").read_text()
+        self.assertRegex(script, r"(?m)^CLAUDE_GRANT_TCC=false$")
+        exports = [line for line in script.replace("\\\n", " ").splitlines() if line.startswith("export ")]
+        self.assertTrue(any("CLAUDE_GRANT_TCC" in line.split() for line in exports), exports)
+
     # runner.env -> flags.
 
     def test_defaults(self):
