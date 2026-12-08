@@ -1,6 +1,6 @@
 # Screen recording on mac runner VMs
 
-Status: draft, 2026-12-08, Q1 answered. Next: the Owner's approval. Owner: needed, approval.
+Status: approved 2026-12-08, not started. Owner: not needed. Branch: `claude/upbeat-lamport-r556pz`.
 Handle: kestrel
 Budget: about $3 for the run (API-equivalent): s2-s4 on Sonnet high, one Opus `/code-review`, the PR driver, the s5 smoke session. Spent: none.
 
@@ -76,6 +76,7 @@ Removes:
 
 Recommended: this session (Execute), Sonnet 5.5 high (s2 [exec] is the highest tier). One repo, one PR, 3 executable steps left (s2, s3, s4) in 2 prospective waves, no [xdeep]: direct-sized (rule 1). s5 is an Owner gate (build on the Mac host, smoke on a `mac` runner session), not a step the session runs.
 Runner-up: this session with subagents, Sonnet high, s4 to a Haiku medium subagent, if s4 grows past the edits listed; not worth a brief today.
+Chosen: this session (Execute), Sonnet 5.5 high (2026-12-08)
 
 ## Steps
 
