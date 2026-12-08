@@ -1,6 +1,6 @@
 # Plan: screen recording without a prompt on the mac image
 
-Status: draft for review, nothing changed yet. Branch `claude/upbeat-lamport-r556pz`.
+Status: scope decided (A); s1 handed to a `mac` runner session, waiting on its results. Branch `claude/upbeat-lamport-r556pz`.
 
 ## Goal
 
@@ -48,7 +48,7 @@ If that holds, the fix is to keep `/bin/zsh` as the long-lived responsible proce
 xcodebuild. Children inherit the responsible process, so per-tool rows are unnecessary
 for anything a session starts.
 
-## Scope decision: no separate image (recommended)
+## Scope decision: no separate image (decided: A, 2026-12-08)
 
 You asked for SIP-off and the grants in a separate variant. Today the default image
 already has both, so a variant only makes sense if the default goes back to SIP on.
@@ -79,6 +79,10 @@ and `ffmpeg -f avfoundation`. Commit the logs. Output: which client tccd checks 
 it says no, plus the exact access-table schema on this build.
 
 Done when: we know the checked client and the denial reason, from logs, not guesses.
+
+Prompt: `specs/handoffs/prompt-s1-screen-recording-kestrel.md`. It also probes the
+hypothesis directly (a throwaway LaunchAgent with zsh kept as parent vs. exec'd) and
+tries `simctl io recordVideo`, which needs no TCC.
 
 #### s2 - Fix the grant [deep]
 
@@ -130,10 +134,17 @@ sessions on the `mac` type. That's either you on the host (runbook page when we 
 there) or a host-runner session on that Mac. s1 needs no image change, so it can run
 today against the current image.
 
+## Decisions
+
+- 2026-12-08, scope: A. One image, fix the grant, document SIP-off. Owner asked what C
+  costs: sessions lose runtime `sudo sqlite3` grants (every new grant becomes a rebuild),
+  recoveryOS keystroke automation in every build, unproven on 27, DTrace blocked; the
+  gain is small because nothing on a VM persists. C stays a possible follow-up for
+  customer-like fidelity.
+
 ## Open questions
 
-1. A, B or C above.
-2. Is the preview for an iOS app or a Mac app? For iOS, `xcrun simctl io booted
+1. Is the preview for an iOS app or a Mac app? For iOS, `xcrun simctl io booted
    recordVideo` records the Simulator's framebuffer at device resolution with no TCC at
    all, and that's what App Store previews want; screen recording of the Mac display
    gives you the Simulator window at the VM's resolution. For a Mac app, note Tart's
