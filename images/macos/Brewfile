@@ -12,6 +12,9 @@
 # own docs. Core's `asc` formula is a different App Store Connect CLI that
 # installs its own `asc`, so the two conflict and only one can be installed.
 brew "asccli"
+# The App Store preview job transcodes with it, and agent-screen-smoke measures
+# recordings with ffprobe and signalstats.
+brew "ffmpeg"
 brew "swiftformat"
 brew "swiftlint"
 brew "xcbeautify"
