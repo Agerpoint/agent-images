@@ -30,7 +30,8 @@ taps the button three times and asserts the label shows 3. Run `swiftlint` on it
 - Boot the simulator, install and launch the app, and capture
   `xcrun simctl io booted screenshot app.png`. Pass if it isn't blank.
 - Screenshot the whole Mac display (`screencapture -x display.png`) with the
-  Simulator window showing, which proves the GUI session is there.
+  DeviceHub window showing, which proves the GUI session is there. Screen recording
+  has its own test: [screen-recording.md](screen-recording.md).
 
 Record cold and warm build times.
 

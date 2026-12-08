@@ -80,7 +80,7 @@ tracks the latest and pins only on breakage
 | packer-plugin-tart | 1.21.0 | `~> 1.21` in `images/macos/plugins.pkr.hcl` |
 | Base image | `macos-<host codename>-xcode:latest`, today `macos-golden-gate-xcode` | Not pinned: `make build` pulls the newest Xcode image for the host's macOS (`MACOS_CODENAME_<major>` in the Makefile) |
 | Claude Code | `claude-code@latest` cask (2.1.286) | `images/macos/Brewfile`; the Claude runner upgrades it at each start |
-| Image packages | xcodegen 2.46.0, xcbeautify 3.2.1, swiftlint 0.65.1, swiftformat 0.63.1, sops 3.13.3, age 1.3.2, nowline 0.11.0 and triage 0.4.0 (`lolay/tap`), asccli 0.18.6 (command `asc`) | `images/macos/Brewfile`; current release at build time |
+| Image packages | xcodegen 2.46.0, xcbeautify 3.2.1, ffmpeg 9.1, swiftlint 0.65.1, swiftformat 0.63.1, sops 3.13.3, age 1.3.2, nowline 0.11.0 and triage 0.4.0 (`lolay/tap`), asccli 0.18.6 (command `asc`) | `images/macos/Brewfile`; current release at build time |
 | shellcheck / shfmt | 0.11.0 / 3.14.1 | Build host tools for `make lint` |
 | actions/checkout | v7.0.1 | `.github/workflows/ci.yml`, `.github/workflows/android-image-smoke.yml` |
 | Linux host | Ubuntu 24.04 Server, LXD snap `latest/stable` (refreshes held; `make build` refreshes) | `scripts/linux/host-setup.sh` |
@@ -203,7 +203,7 @@ included. From that environment:
 
 | File | Holds | VM runners | Host runner |
 | --- | --- | --- | --- |
-| `.env` (from `.env.example`) | Settings for this Mac, read by make and the scripts | `IMAGE_REF`, `RUNNER_MAX`, `RUNNER_MIN_IDLE`, `VM_CPU`, `VM_MEMORY_GB`, `ORCHESTRATOR_HEALTH_PORT` | `HOST_CLAUDE_CONFIG_DIR`, `HOST_RUNNER_HEALTH_PORT`, `HOST_RUNNER_SHELL` |
+| `.env` (from `.env.example`) | Settings for this Mac, read by make and the scripts | `IMAGE_REF`, `RUNNER_MAX`, `RUNNER_MIN_IDLE`, `VM_CPU`, `VM_MEMORY_GB`, `VM_DISPLAY`, `ORCHESTRATOR_HEALTH_PORT` | `HOST_CLAUDE_CONFIG_DIR`, `HOST_RUNNER_HEALTH_PORT`, `HOST_RUNNER_SHELL` |
 | `vms/*.env` | Runner settings; every line reaches sessions as an environment variable | `vms/runner.env` | `vms/host.env` |
 | Keychain `agent-images.claude-environment-secret` | The environment secret | Account `orchestrator`, else `default` | Account `host-<context>`, else `host` |
 

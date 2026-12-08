@@ -1,8 +1,8 @@
 # Screen recording on mac runner VMs
 
-Status: approved 2026-12-08, not started. Owner: not needed. Branch: `claude/upbeat-lamport-r556pz`.
+Status: approved 2026-12-08, s2 to s4 done and pushed (PR draft); s5 is the Owner gate. Owner: not needed. Branch: `claude/upbeat-lamport-r556pz`.
 Handle: kestrel
-Budget: about $3 for the run (API-equivalent): s2-s4 on Sonnet high, one Opus `/code-review`, the PR driver, the s5 smoke session. Spent: none.
+Budget: about $3 for the run (API-equivalent): s2-s4 on Sonnet high, one Opus `/code-review`, the PR driver, the s5 smoke session. Spent: not measured (one Sonnet high session for s2 to s4).
 
 ## Goal
 
@@ -91,7 +91,7 @@ Done 2026-12-08 in session_01BNKwNYJ4d5SoNzS29JRgCR; results on
 `claude/eloquent-fermi-iyp2zo` (see Goal). Its prompt was
 `specs/handoffs/prompt-s1-screen-recording-kestrel.md`.
 
-#### ⬜ s2 - [exec] Grant the runner's `claude` at runner start
+#### ✅ s2 - [exec] Grant the runner's `claude` at runner start
 
 - **One script grants a client.** New `images/macos/files/agent-grant-tcc.sh`, installed
   by `setup-user.sh` as `~/bin/agent-grant-tcc`: given a program path, it writes every
@@ -132,7 +132,7 @@ path before starting the runner; a failing helper warns and the runner still sta
 Linux, and with `CLAUDE_GRANT_TCC=false`, it never runs. Delete each guard and watch its
 test go red (AGENTS.md "Tests that can fail"). s1 is the end-to-end red case.
 
-#### ⬜ s3 - [exec] Screen-recording smoke and its session test
+#### ✅ s3 - [exec] Screen-recording smoke and its session test
 
 - `images/macos/files/agent-screen-smoke.sh`, installed as `~/bin/agent-screen-smoke`:
   boots an iPhone simulator and opens DeviceHub so something moves, records
@@ -149,7 +149,7 @@ test go red (AGENTS.md "Tests that can fail"). s1 is the end-to-end red case.
 
 Checks: `make lint` passes. The smoke itself runs in s5.
 
-#### ⬜ s4 - [fast] Docs
+#### ✅ s4 - [fast] Docs
 
 `specs/design.md`: §2 gains "SIP is off, inherited from the Cirrus base image"; §3's
 privacy row names `claude` as the responsible process, the runtime grant, why a
