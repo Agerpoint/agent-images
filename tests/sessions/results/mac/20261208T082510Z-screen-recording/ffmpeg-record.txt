@@ -1,0 +1,4 @@
+objc[3157]: class `NSKVONotifying_AVCaptureScreenInput' not linked into application
+objc[3157]: class `NSKVONotifying_AVCaptureScreenInput' not linked into application
+objc[3157]: class `NSKVONotifying_AVCaptureScreenInput' not linked into application
+[AVFoundation indev @ 0x76d500c180] Configuration of video device failed, falling back to default.

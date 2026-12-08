@@ -1,0 +1,10 @@
+## responsibility_get_pid_responsible_for_pid (private libquarantine API) at 08:35:20.612
+826: /bin/bash
+879: claude
+1053: /opt/homebrew/Caskroom/claude-code@latest/2.1.337/claude
+4373: /bin/zsh
+pid 826 responsible_pid 826
+pid 879 responsible_pid 879
+pid 1053 responsible_pid 879
+pid 4373 responsible_pid 879
+(826=launchd job pid running bash agent-runner, 879=runner claude, 1053=session claude, 4373=this shell)

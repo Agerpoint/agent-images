@@ -1,0 +1,6 @@
+Note: No display specified. Defaulting to display: A4AF70DC-C5F2-492F-9C0F-D721A0AA2B10 (screenID: 1, name: LCD)
+Recording started
+Recording completed. Writing to disk.
+
+Wrote video to: /Users/admin/workspace/Agerpoint/agent-images/tests/sessions/results/mac/20261208T082510Z-screen-recording/sim.mov
+wait-exit=0

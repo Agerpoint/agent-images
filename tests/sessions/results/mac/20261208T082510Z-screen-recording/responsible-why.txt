@@ -1,0 +1,55 @@
+## /Users/admin/bin/agent-runner lines 30-60
+source "$runner_env"
+set +a
+
+: "${AGENT:?AGENT is not set in $runner_env}"
+readonly runner_command="$HOME/bin/agent-runner-$AGENT"
+if [[ ! -x "$runner_command" ]]; then
+	warn "unknown AGENT=$AGENT (no $runner_command)"
+	exit 1
+fi
+
+export AGENT_RUNNER_CONFIG_DIR="$config_dir"
+log "starting $AGENT runner as ${RUNNER_LABEL:-$(hostname -s)}"
+
+if [[ "${EPHEMERAL:-false}" == "true" ]]; then
+	# Not exec: this script powers the VM off afterwards. launchd signals only
+	# this process, so pass SIGTERM on and let the runner drain and push its
+	# session's work before exiting.
+	"$runner_command" &
+	runner_pid=$!
+	trap 'kill -TERM "$runner_pid" 2>/dev/null' TERM INT
+	# A trapped signal interrupts wait with 128+signal; wait again until the
+	# runner itself exits, so status is its own.
+	while :; do
+		if wait "$runner_pid"; then status=0; else status=$?; fi
+		kill -0 "$runner_pid" 2>/dev/null || break
+	done
+	log "$AGENT runner exited ($status); shutting down"
+	exec sudo -n /sbin/shutdown -h now
+fi
+exec "$runner_command"
+
+## claude binary: short context around 'disclaim' / responsibility_ (max 100 chars each)
+-bg with bypassPermissions requires accepting the disclaimer first. Acceptance is kept in your user settings, 
+-bg with bypassPermissions requires accepting the disclaimer first. Run `claude --dangerously-skip-permissions
+# DISCLAIMED. IN NO EVENT SHALL ZSH-USERS BE LIABLE FOR ANY
+amount of unofficialefficiencyReferencescoordinatedisclaimerexpeditiondevelopingcalculatedsimplifiedlegitimatesubstring(0" class="completelyillustratefive yearsinstrumen
+blocked-disclaimed
+c,CLAUDE_BG_STARTUP_WEDGE_MS:()=>bN,CLAUDE_BG_TCC_DISCLAIMED:()=>zc,CLAUDE_BG_WORKSPACE_TRUSTED:()=>$c,CLAUDE_
+CLAUDE_BG_TCC_DISCLAIMED
+D","CLAUDE_BG_CRASH_UPLOAD_JUDGED","CLAUDE_BG_TCC_DISCLAIMED","CLAUDE_PTY_HOST_NO_STABLE_PATH","CLAUDE_BG_RELO
+disclaimer
+macDisclaimResponsibility
+notice, this list of conditions and the following disclaimer in the
+notice, this list of conditions and the following disclaimer.
+## claude binary: dlsym/ffi on libquarantine?
+
+## claude binary context for macDisclaimResponsibility / CLAUDE_BG_TCC_DISCLAIMED (strings, trimmed)
+macDisclaimResponsibility
+options.macDisclaimResponsibility
+macDisclaimResponsibility
+CLAUDE_BG_TCC_DISCLAIMED
+CLAIM_AUTH","CLAUDE_BG_RENDEZVOUS_SOCK","CLAUDE_BG_BACKEND","CLAUDE_BG_GATEWAY_ROUTED","CLAUDE_BG_CRASH_UPLOAD_JUDGED","CLAUDE_BG_TCC_DISCLAIMED","CLAUDE_PTY_HOST_NO_STABLE_PATH","CLAUDE_BG_RELOAD_NETWORK_RULES","CLAUDE_BG_SOCK_ADMIT_SILENT_PEERS","CLAUDE_BG_SILENT_PEER_TIMEOUT_MS","CLAUDE_CODE_DISABLE_
+pid 879: (CLAUDE_BG_TCC_DISCLAIMED not in env)
+pid 1053: (CLAUDE_BG_TCC_DISCLAIMED not in env)

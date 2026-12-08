@@ -1,0 +1,53 @@
+## sim.mov size=135163 bytes
+codec_name=h264
+width=1206
+height=2622
+r_frame_rate=600/1
+nb_frames=23
+duration=0.673333
+## signalstats YAVG (every ~1s)
+frame:0    pts:0       pts_time:0
+lavfi.signalstats.YAVG=216.165
+total 552
+-rw-r--r--  1 admin  staff  281202 Dec  8 08:33 sim-1.png
+## still frame differences (is it moving?)
+[null @ 0x758ac20500] Application provided invalid, non monotonically increasing dts to muxer in stream 0: 12 >= 12
+    Last message repeated 1 times
+[null @ 0x758ac20500] Application provided invalid, non monotonically increasing dts to muxer in stream 0: 13 >= 13
+[null @ 0x758ac20500] Application provided invalid, non monotonically increasing dts to muxer in stream 0: 14 >= 14
+    Last message repeated 1 times
+## windows on screen (owner names) now
+on-screen windows: 14
+  Window Server |  | layer 2147483630
+  UserNotificationCenter |  | layer 8
+  Window Server | Menubar | layer 24
+  Dock |  | layer 20
+  universalAccessAuthWarn |  | layer 0
+  Device Hub |  | layer 0
+  Finder |  | layer 0
+  Notification Center |  | layer -2147483601
+  Notification Center |  | layer -2147483601
+  Notification Center |  | layer -2147483601
+  Window Server |  | layer -2147483602
+  Finder |  | layer -2147483603
+  WindowManager | Wallpaper | layer -2147483624
+  Window Server |  | layer -2147483626
+## per-frame YAVG (all 23 frames)
+202.067 202.064 205.542 205.54 215.558 216.43 216.366 216.362 216.336 216.301 216.251 216.209 216.165 216.13 216.096 216.07 216.049 216.035 216.024 216.02 216.018 216.017 216.017 ## la-exec.mov size=114814
+codec_name=h264
+width=2048
+height=1536
+r_frame_rate=12/1
+nb_frames=3
+duration=3.000000
+## YAVG per ~0.5s
+206.533 206.533 206.533 206.533 206.533 206.533 206.533 206.533 
+## la-keep.mov size=294169
+codec_name=h264
+width=2048
+height=1536
+r_frame_rate=60/1
+nb_frames=49
+duration=3.000000
+## YAVG per ~0.5s
+206.246 206.19 206.19 206.19 206.198 206.191 206.188 

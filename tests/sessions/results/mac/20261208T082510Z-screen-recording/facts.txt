@@ -1,0 +1,28 @@
+## date
+Tue Dec  8 08:25:10 UTC 2026
+## sw_vers
+ProductName:		macOS
+ProductVersion:		27.2
+BuildVersion:		26B123
+## csrutil status
+System Integrity Protection status: disabled.
+## xcodebuild -version
+Xcode 27.2
+Build version 27B52
+## id
+uid=501(admin) gid=20(staff) groups=20(staff),12(everyone),61(localaccounts),79(_appserverusr),80(admin),81(_appserveradm),204(_developer),264(_webdeveloper),701(com.apple.sharepoint.group.1),33(_appstore),98(_lpadmin),100(_lpoperator),250(_analyticsusers),395(com.apple.access_ftp),398(com.apple.access_screensharing),399(com.apple.access_ssh),400(com.apple.access_remote_ae)
+## claude --version
+2.1.337 (Claude Code)
+## command -v claude / realpath
+/opt/homebrew/bin/claude
+/opt/homebrew/Caskroom/claude-code@latest/2.1.337/claude
+## uname
+Darwin hangar-runner-2 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:44:09 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_VMAPPLE arm64
+## display
+## system_profiler SPDisplaysDataType (retry)
+exit=0
+## screenresolution-ish
+## display (CoreGraphics via python)
+Traceback (most recent call last):
+  File "<string>", line 2, in <module>
+ModuleNotFoundError: No module named 'Quartz'

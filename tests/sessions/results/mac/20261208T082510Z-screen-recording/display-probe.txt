@@ -1,0 +1,39 @@
+## display probe (swift, run as this shell)
+Tue Dec  8 08:28:56 UTC 2026
+CGGetActiveDisplayList err=0 count=1
+display 1: 1024x768 main=1
+CGGetOnlineDisplayList err=0 count=1
+CGMainDisplayID=1
+CGPreflightScreenCaptureAccess=false
+on-screen windows: 14
+  Window Server |  | layer 2147483630
+  UserNotificationCenter |  | layer 8
+  Window Server | Menubar | layer 24
+  Dock |  | layer 20
+  universalAccessAuthWarn |  | layer 0
+  Device Hub |  | layer 0
+  Finder |  | layer 0
+  Notification Center |  | layer -2147483601
+  Notification Center |  | layer -2147483601
+  Notification Center |  | layer -2147483601
+  Window Server |  | layer -2147483602
+  Finder |  | layer -2147483603
+  WindowManager | Wallpaper | layer -2147483624
+  Window Server |  | layer -2147483626
+## console user / session
+admin
+admin            console      Dec  8 08:23 
+## launchctl managername
+Aqua
+## ioreg framebuffer
++-o AppleParavirtDisplay  <class AppleParavirtDisplay, id 0x1000001c0, registered, matched, active, busy 0 (0 ms), retain 9>
+    {
+      "ParavirtDisplayPrefs" = {"scaleFactor"=2,"configEpoch"=0}
+      "IOMFB Debug Info" = {}
+      "IOPowerManagement" = {"CapabilityFlags"=32768,"MaxPowerState"=1,"CurrentPowerState"=1}
+      "external" = Yes
+      "IOGeneralInterest" = "IOCommand is not serializable"
+      "IOMFBUUID" = "9256D8FE-0571-444D-BADF-813C44F7DA64"
+      "DisplayAttributes" = {"NativeFormatHorizontalPixels"=2048,"Chromaticity"={"Red"={"X"=41943,"Y"=21627,"Gamma"=65536},"Green"={"X"=19661,"Y"=39322,"Gamma"=65536},"Blue"={"X"=9830,"Y"=3932,"Gamma"=65536}},"DefaultWhitePoint"={"X"=20495,"Y"=21563,"Gamma"=65536},"SupportsStandby"=Yes,"SupportsPQEOTF"=No,"DefaultColorSpaceIsSRGB"=No,"MaxHorizontalImageSize"=37,"NativeFormatVerticalPixels"=1536,"PreciseAspectRatio"=87381,"MaxVerticalImageSize"=28,"ContinuousFrequencySupport"=3,"ProductAttributes"={"ManufacturerID"="APP","SerialNumber"=305419896,"WeekOfManufacture"=24,"YearOfManufacture"=2021,"ProductName"="Apple Virtual","ProductID"=0}}
+      "DPTimingModeId" = 1000
+    | |   |   |   |           |   "SurfaceDimensions" = {"Width"=32767,"Height"=32767}

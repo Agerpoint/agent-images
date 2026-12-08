@@ -1,0 +1,10 @@
+Tue Dec  8 08:26:00 UTC 2026
+boot exit=0
+[2026-12-08 08:26:49 +0000] Status=4294967295, isTerminal=YES, Elapsed=00:47.
+	Finished
+
+bootstatus exit=0
+open -a Simulator -> Unable to find application named 'Simulator' (08:26:5x)
+using: open /Applications/Xcode_27.2.app/Contents/Developer/Applications/Simulator.app
+Simulator.app lives in /Applications/Xcode_27.2.app/Contents/Applications/ (not Developer/Applications); 'open -a Simulator' fails by name
+Xcode 27.2 has no Simulator.app; Contents/Applications has DeviceHub.app (Accessibility Inspector, Create ML, DeviceHub, FileMerge, Icon Composer, Instruments). Opening DeviceHub.app to show the booted sim.

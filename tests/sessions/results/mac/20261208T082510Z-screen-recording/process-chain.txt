@@ -1,0 +1,118 @@
+## process chain from $$=1519 up to pid 1
+ 1519  1053 admin /bin/zsh /bin/zsh -c source /Users/admin/workspace/_sessions/cse_01BNKwNYJ4d5SoNzS29JRgCR.claude-config/shell-snapshots/snapshot-zsh-1796718289140-snpc6q.sh 2>/dev/null || true && \builtin export BUN_OPTIONS="--smol${BUN_OPTIONS:+ $BUN_OPTIONS}" && \builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS 2>/dev/null || true && { \builtin unalias -- 'which'; \builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval 'R=$(cat /private/tmp/claude-501/rdir)\012{ echo "## system_profiler SPDisplaysDataType (retry)"; timeout 60 system_profiler SPDisplaysDataType 2>&1; echo "exit=$?"; echo "## screenresolution-ish"; timeout 20 osascript -e '"'"'tell application "Finder" to get bounds of window of desktop'"'"' 2>&1; } >> $R/facts.txt; tail -30 $R/facts.txt\012echo ======== step2\012{\012echo "## process chain from \$\$=$$ up to pid 1"\012p=$$\012while [ "$p" -gt 0 ]; do ps -o pid=,ppid=,user=,comm=,args= -p $p; [ "$p" -eq 1 ] && break; p=$(ps -o ppid= -p $p | tr -d '"'"' '"'"'); [ -z "$p" ] && break; done\012echo; echo "## launchctl print gui/$(id -u)/com.agent-images.runner"\012launchctl print gui/$(id -u)/com.agent-images.runner 2>&1\012} > $R/process-chain.txt 2>&1; cat $R/process-chain.txt' < /dev/null && pwd -P >| /tmp/claude-3e2c-cwd
+ 1053   879 admin /opt/homebrew/Ca /opt/homebrew/Caskroom/claude-code@latest/2.1.337/claude --print --sdk-url https://api.anthropic.com/v1/code/sessions/cse_01BNKwNYJ4d5SoNzS29JRgCR --input-format stream-json --output-format stream-json --replay-user-messages --resume=https://api.anthropic.com/v1/code/sessions/cse_01BNKwNYJ4d5SoNzS29JRgCR --debug-file /Users/admin/workspace/_sessions/cse_01BNKwNYJ4d5SoNzS29JRgCR.claude-config/claude-code-debug.txt --mcp-config /Users/admin/workspace/_sessions/cse_01BNKwNYJ4d5SoNzS29JRgCR.claude-config/mcp-config.json --add-dir /Users/admin/workspace/Agerpoint/agent-images --add-dir /Users/admin/workspace/_sessions/cse_01BNKwNYJ4d5SoNzS29JRgCR --append-system-prompt-file /Users/admin/workspace/_sessions/cse_01BNKwNYJ4d5SoNzS29JRgCR.claude-config/remote-append-system-prompt.txt --allowed-tools preset:default,Task,Bash,Glob,Grep,Read,Edit,MultiEdit,Write,NotebookEdit,WebFetch,TodoWrite,WebSearch,BashOutput,KillBash,Skill,Tmux,Monitor,SendUserFile,REPL,ToolSearch,mcp__claude-code-remote__list_sessions,mcp__claude-code-remote__get_session,mcp__claude-code-remote__list_events,mcp__claude-code-remote__get_event,mcp__claude-code-remote__list_triggers,mcp__claude-code-remote__get_trigger,mcp__claude-code-remote__send_later,mcp__claude-code-remote__list_trigger_runs,mcp__claude-code-remote__get_trigger_run_log,mcp__claude-code-remote__list_environments,mcp__claude-code-remote__list_repos,mcp__claude-code-remote__subscribe_pr_activity,mcp__claude-code-remote__unsubscribe_pr_activity,mcp__claude-code-remote__read_documentation,mcp__claude-code-remote__list_computer_folders,mcp__claude-code-remote__report_preview_port,mcp__github__*,mcp__claude-code-remote__list_sessions,mcp__claude-code-remote__get_session,mcp__claude-code-remote__list_events,mcp__claude-code-remote__get_event,mcp__claude-code-remote__list_triggers,mcp__claude-code-remote__get_trigger,mcp__claude-code-remote__send_later,mcp__claude-code-remote__list_trigger_runs,mcp__claude-code-remote__get_trigger_run_log,mcp__claude-code-remote__list_environments,mcp__claude-code-remote__list_repos,mcp__claude-code-remote__subscribe_pr_activity,mcp__claude-code-remote__unsubscribe_pr_activity,mcp__claude-code-remote__read_documentation,mcp__claude-code-remote__list_computer_folders,mcp__claude-code-remote__report_preview_port,mcp__Claude_Docs__export,mcp__Claude_Docs__guide,mcp__Claude_Docs__query,mcp__Claude_Docs__read,mcp__Slack__slack_get_reactions,mcp__Slack__slack_list_channel_members,mcp__Slack__slack_list_user_channels,mcp__Slack__slack_read_canvas,mcp__Slack__slack_read_channel,mcp__Slack__slack_read_file,mcp__Slack__slack_read_list,mcp__Slack__slack_read_list_comments,mcp__Slack__slack_read_thread,mcp__Slack__slack_read_user_profile,mcp__Slack__slack_search_channels,mcp__Slack__slack_search_emojis,mcp__Slack__slack_search_public,mcp__Slack__slack_search_public_and_private,mcp__Slack__slack_search_users,mcp__Gmail__get_draft,mcp__Gmail__get_message,mcp__Gmail__get_thread,mcp__Gmail__list_drafts,mcp__Gmail__list_labels,mcp__Gmail__search_threads,mcp__Gmail__download_gmail_attachment,mcp__Google_Slides__read_presentation,mcp__Google_Slides__read_slide_page,mcp__Google_Slides__read_slide_page_thumbnail,mcp__Google_Docs__read_doc,mcp__Google_Drive__download_file_content,mcp__Google_Drive__get_file_metadata,mcp__Google_Drive__get_file_permissions,mcp__Google_Drive__get_shared_drive_metadata,mcp__Google_Drive__list_file_revisions,mcp__Google_Drive__list_recent_files,mcp__Google_Drive__list_shared_drives,mcp__Google_Drive__read_file_content,mcp__Google_Drive__search_files,mcp__Meetings__follow_meeting_transcript,mcp__Meetings__get_meeting,mcp__Meetings__get_meeting_action_items,mcp__Meetings__get_meeting_transcript,mcp__Meetings__list_meetings,mcp__Google_Calendar__get_event,mcp__Google_Calendar__list_calendars,mcp__Google_Calendar__list_events,mcp__Google_Calendar__search_events,mcp__Google_Calendar__suggest_time,mcp__Google_Sheets__get_spreadsheet,mcp__Google_Sheets__get_values --disallowed-tools mcp__Claude_Docs__refresh_connected_table,mcp__Roboflow__annotation_editor_read,mcp__Roboflow__annotation_editor_save,mcp__Roboflow__annotation_editor_selection_read,mcp__Roboflow__preview_job_cancel,mcp__Roboflow__preview_job_get,mcp__Roboflow__preview_media_refresh,mcp__Roboflow__preview_rerun,mcp__Roboflow__streams_camera_url_add,mcp__Roboflow__streams_input_close,mcp__Roboflow__streams_input_offer,mcp__Roboflow__streams_phone_pair,mcp__Roboflow__streams_preview_release,mcp__Roboflow__streams_preview_run,mcp__Roboflow__streams_preview_watch,mcp__Roboflow__streams_rtsp_add,mcp__Roboflow__streams_rtsp_connectors,mcp__Roboflow__streams_setup_open,mcp__Roboflow__streams_source_select,mcp__Roboflow__streams_sources_list,mcp__Roboflow__streams_workflows_list --effort high --model claude-sonnet-5-5 --prompt-suggestions true --tools preset:default,Task,Bash,Glob,Grep,Read,Edit,MultiEdit,Write,NotebookEdit,WebFetch,TodoWrite,WebSearch,BashOutput,KillBash,Skill,Tmux,Monitor,SendUserFile,REPL,ExitPlanMode,AskUserQuestion,ToolSearch,Workflow
+  879   826 admin claude claude self-hosted-runner --client-label hangar-runner-2 --base-dir /Users/admin/workspace --capacity 1 --remove-session-state --confine-repo-settings enforce --environment-secret-file /Users/admin/.claude-runner/environment-secret --lock-to-account gary@lolay.com --use-anthropic-git-proxy --push-outcome-on-release --configure-git --release-idle-session-min 60 --kill-session-after-min 480
+  826     1 admin /bin/bash /bin/bash /Users/admin/bin/agent-runner
+    1     0 root /sbin/launchd /sbin/launchd
+
+## launchctl print gui/501/com.agent-images.runner
+gui/501/com.agent-images.runner = {
+	active count = 1
+	path = /Users/admin/Library/LaunchAgents/com.agent-images.runner.plist
+	type = LaunchAgent
+	state = running
+
+	program = /bin/zsh
+	arguments = {
+		/bin/zsh
+		-l
+		-c
+		exec "$HOME/bin/agent-runner"
+	}
+
+	stdout path = /Users/admin/Library/Logs/agent-runner.out
+	stderr path = /Users/admin/Library/Logs/agent-runner.err
+	inherited environment = {
+		SSH_AUTH_SOCK => /var/run/com.apple.launchd.nPjw8O1lTy/Listeners
+	}
+
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	environment = {
+		OSLogRateLimit => 64
+		HOME => /Users/admin
+		XPC_SERVICE_NAME => com.agent-images.runner
+	}
+
+	LWCR = {
+		"reqs" => {
+			"signing-identifier" => "com.apple.zsh"
+			"validation-category" => 1
+		}
+		"vers" => 1
+		"comp" => 1
+		"ccat" => 0
+	}
+
+	domain = gui/501 [100002]
+	asid = 100002
+	minimum runtime = 30
+	exit timeout = 60
+	runs = 2
+	pid = 826
+	immediate reason = xpc event
+	forks = 7
+	execs = 2
+	initialized = 1
+	trampolined = 1
+	started suspended = 0
+	proxy started suspended = 0
+	checked allocations = 0 (queried = 1)
+	checked allocations reason = no host
+	checked allocations flags = 0x0
+	last exit code = 0
+
+	event triggers = {
+		com.apple.launchd.PathState => {
+			keepalive = 1
+			service = com.agent-images.runner
+			stream = com.apple.fsevents.matching
+			monitor = com.apple.UserEventAgent-Aqua
+			descriptor = {
+				"PathState" => {
+					"/Users/admin/.config/agent-runner/runner.env" => true
+				}
+			}
+		}
+	}
+
+	event channels = {
+		"com.apple.fsevents.matching" = {
+			port = 0x5cc03
+			active = 0
+			managed = 1
+			reset = 0
+			hide = 0
+			watching = 0
+		}
+	}
+
+	resource coalition = {
+		ID = 556
+		type = resource
+		state = active
+		active count = 1
+		name = com.agent-images.runner
+	}
+
+	jetsam coalition = {
+		ID = 557
+		type = jetsam
+		state = active
+		active count = 1
+		name = com.agent-images.runner
+	}
+
+	spawn type = interactive (4)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+	sanitizer flags = 0x0
+
+	properties = runatload | inferred program | system service | managed LWCR | has LWCR | tle system
+}

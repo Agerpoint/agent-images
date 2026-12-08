@@ -1,0 +1,155 @@
+NOTE: sudo is denied in this session; everything below ran as uid 501 without sudo.
+################ /Library/Application Support/com.apple.TCC/TCC.db
+-rw-r--r--  1 root  wheel  73728 Dec  5 02:17 /Library/Application Support/com.apple.TCC/TCC.db
+## .schema access
+CREATE TABLE access (    service        TEXT        NOT NULL,     client         TEXT        NOT NULL,     client_type    INTEGER     NOT NULL,     auth_value     INTEGER     NOT NULL,     auth_reason    INTEGER     NOT NULL,     auth_version   INTEGER     NOT NULL,     csreq          BLOB,     policy_id      INTEGER,     indirect_object_identifier_type    INTEGER,     indirect_object_identifier         TEXT NOT NULL DEFAULT 'UNUSED',     indirect_object_code_identity      BLOB,     flags          INTEGER,     last_modified  INTEGER     NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER)),     pid            INTEGER,     pid_version    INTEGER,     boot_uuid      TEXT NOT NULL DEFAULT 'UNUSED',     last_reminded  INTEGER     NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER)),     one_time_reprompt_eligible INTEGER,     reminder_count INTEGER NOT NULL DEFAULT 0,     PRIMARY KEY (service, client, client_type, indirect_object_identifier),    FOREIGN KEY (policy_id) REFERENCES policies(id) ON DELETE CASCADE ON UPDATE CASCADE);
+## kTCCServiceScreenCapture rows
+service|client|client_type|auth_value|auth_reason|auth_version|csreq_hex|indirect_object_identifier|flags|last_modified
+kTCCServiceScreenCapture|/bin/zsh|1|2|0|1||UNUSED||2026-12-05 02:17:20
+kTCCServiceScreenCapture|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2|0|1||UNUSED||2026-10-31 04:52:30
+kTCCServiceScreenCapture|/usr/bin/osascript|1|2|0|1||UNUSED||2026-10-31 04:52:30
+kTCCServiceScreenCapture|/usr/libexec/sshd-keygen-wrapper|1|2|0|1||UNUSED||2026-10-31 04:52:30
+kTCCServiceScreenCapture|com.apple.screensharing.agent|0|2|4|1||UNUSED|0|2026-10-31 04:25:12
+kTCCServiceScreenCapture|org.python.python|0|2|0|1||UNUSED||2026-10-31 04:52:30
+## all rows (service,client,type,auth)
+kTCCServiceAccessibility|/bin/zsh|1|2
+kTCCServiceAccessibility|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2
+kTCCServiceAccessibility|/usr/bin/osascript|1|2
+kTCCServiceAccessibility|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServiceAccessibility|org.python.python|0|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/usr/bin/osascript|1|2
+kTCCServiceAppleEvents|/usr/bin/osascript|1|2
+kTCCServiceAppleEvents|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServiceAppleEvents|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServiceDeveloperTool|com.apple.Terminal|0|0
+kTCCServiceListenEvent|/bin/zsh|1|2
+kTCCServiceMicrophone|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2
+kTCCServiceMicrophone|org.python.python|0|2
+kTCCServicePostEvent|/bin/zsh|1|2
+kTCCServicePostEvent|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2
+kTCCServicePostEvent|/usr/bin/osascript|1|2
+kTCCServicePostEvent|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServicePostEvent|com.apple.screensharing.agent|0|2
+kTCCServicePostEvent|org.python.python|0|2
+kTCCServiceScreenCapture|/bin/zsh|1|2
+kTCCServiceScreenCapture|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2
+kTCCServiceScreenCapture|/usr/bin/osascript|1|2
+kTCCServiceScreenCapture|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServiceScreenCapture|com.apple.screensharing.agent|0|2
+kTCCServiceScreenCapture|org.python.python|0|2
+kTCCServiceSystemPolicyAllFiles|/System/Library/PrivateFrameworks/VoiceShortcuts.framework/Versions/A/Support/siriactionsd|1|0
+kTCCServiceSystemPolicyAllFiles|/usr/libexec/sshd-keygen-wrapper|1|2
+################ /private/var/containers/Data/ProtectedSystem/26B52ECB-E48A-4C3F-9BD7-31C7DF594227/Data/Library/Application Support/com.apple.TCC/TCC.db
+-rw-r--r--  1 admin  staff  90112 Dec  5 02:17 /private/var/containers/Data/ProtectedSystem/26B52ECB-E48A-4C3F-9BD7-31C7DF594227/Data/Library/Application Support/com.apple.TCC/TCC.db
+## .schema access
+CREATE TABLE access (    service        TEXT        NOT NULL,     client         TEXT        NOT NULL,     client_type    INTEGER     NOT NULL,     auth_value     INTEGER     NOT NULL,     auth_reason    INTEGER     NOT NULL,     auth_version   INTEGER     NOT NULL,     csreq          BLOB,     policy_id      INTEGER,     indirect_object_identifier_type    INTEGER,     indirect_object_identifier         TEXT NOT NULL DEFAULT 'UNUSED',     indirect_object_code_identity      BLOB,     flags          INTEGER,     last_modified  INTEGER     NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER)),     pid            INTEGER,     pid_version    INTEGER,     boot_uuid      TEXT NOT NULL DEFAULT 'UNUSED',     last_reminded  INTEGER     NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER)),     one_time_reprompt_eligible INTEGER,     reminder_count INTEGER NOT NULL DEFAULT 0,     PRIMARY KEY (service, client, client_type, indirect_object_identifier),    FOREIGN KEY (policy_id) REFERENCES policies(id) ON DELETE CASCADE ON UPDATE CASCADE);
+## kTCCServiceScreenCapture rows
+service|client|client_type|auth_value|auth_reason|auth_version|csreq_hex|indirect_object_identifier|flags|last_modified
+kTCCServiceScreenCapture|/bin/zsh|1|2|0|1||UNUSED||2026-12-05 02:17:21
+kTCCServiceScreenCapture|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2|0|1||UNUSED||2026-10-31 04:52:30
+kTCCServiceScreenCapture|/usr/bin/osascript|1|2|0|1||UNUSED||2026-10-31 04:52:30
+kTCCServiceScreenCapture|/usr/libexec/sshd-keygen-wrapper|1|2|0|1||UNUSED||2026-10-31 04:52:30
+kTCCServiceScreenCapture|org.python.python|0|2|0|1||UNUSED||2026-10-31 04:52:30
+## all rows (service,client,type,auth)
+kTCCServiceAccessibility|/bin/zsh|1|2
+kTCCServiceAccessibility|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2
+kTCCServiceAccessibility|/usr/bin/osascript|1|2
+kTCCServiceAccessibility|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServiceAccessibility|org.python.python|0|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/bin/zsh|1|2
+kTCCServiceAppleEvents|/usr/bin/osascript|1|2
+kTCCServiceAppleEvents|/usr/bin/osascript|1|2
+kTCCServiceAppleEvents|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServiceAppleEvents|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServiceListenEvent|/bin/zsh|1|2
+kTCCServiceLiverpool|com.apple.Maps|0|2
+kTCCServiceLiverpool|com.apple.Passbook|0|2
+kTCCServiceLiverpool|com.apple.Safari|0|2
+kTCCServiceLiverpool|com.apple.ScreenTimeAgent|0|2
+kTCCServiceLiverpool|com.apple.ScreenTimeSettingsAgent|0|2
+kTCCServiceLiverpool|com.apple.StatusKitAgent|0|2
+kTCCServiceLiverpool|com.apple.UsageTrackingAgent|0|2
+kTCCServiceLiverpool|com.apple.accessibility.AccessibilityUIServer|0|2
+kTCCServiceLiverpool|com.apple.accessibility.heard|0|2
+kTCCServiceLiverpool|com.apple.amsaccountsd|0|2
+kTCCServiceLiverpool|com.apple.amsengagementd|0|2
+kTCCServiceLiverpool|com.apple.assistant.assistantd|0|2
+kTCCServiceLiverpool|com.apple.avatarsd|0|2
+kTCCServiceLiverpool|com.apple.biomesyncd|0|2
+kTCCServiceLiverpool|com.apple.callhistory.sync-helper|0|2
+kTCCServiceLiverpool|com.apple.cloudpaird|0|2
+kTCCServiceLiverpool|com.apple.cloudphotod|0|2
+kTCCServiceLiverpool|com.apple.coretelephony|0|2
+kTCCServiceLiverpool|com.apple.donotdisturbd|0|2
+kTCCServiceLiverpool|com.apple.findmy.findmylocateagent|0|2
+kTCCServiceLiverpool|com.apple.homeenergyd|0|2
+kTCCServiceLiverpool|com.apple.homeeventsd|0|2
+kTCCServiceLiverpool|com.apple.icloud.findmydeviced|0|2
+kTCCServiceLiverpool|com.apple.icloud.searchpartyuseragent|0|2
+kTCCServiceLiverpool|com.apple.identityservicesd|0|2
+kTCCServiceLiverpool|com.apple.imagent|0|2
+kTCCServiceLiverpool|com.apple.knowledge-agent|0|2
+kTCCServiceLiverpool|com.apple.passd|0|2
+kTCCServiceLiverpool|com.apple.rapportd|0|2
+kTCCServiceLiverpool|com.apple.routined|0|2
+kTCCServiceLiverpool|com.apple.securityd|0|2
+kTCCServiceLiverpool|com.apple.shortcuts|0|2
+kTCCServiceLiverpool|com.apple.siriknowledged|0|2
+kTCCServiceLiverpool|com.apple.sociallayerd|0|2
+kTCCServiceLiverpool|com.apple.stickersd|0|2
+kTCCServiceLiverpool|com.apple.suggestd|0|2
+kTCCServiceLiverpool|com.apple.syncdefaultsd|0|2
+kTCCServiceLiverpool|com.apple.textinput.KeyboardServices|0|2
+kTCCServiceLiverpool|com.apple.transparencyd|0|2
+kTCCServiceLiverpool|com.apple.triald|0|2
+kTCCServiceLiverpool|com.apple.voicebankingd|0|2
+kTCCServiceLiverpool|com.apple.willowd|0|2
+kTCCServiceMicrophone|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2
+kTCCServiceMicrophone|org.python.python|0|2
+kTCCServicePostEvent|/bin/zsh|1|2
+kTCCServicePostEvent|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2
+kTCCServicePostEvent|/usr/bin/osascript|1|2
+kTCCServicePostEvent|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServicePostEvent|org.python.python|0|2
+kTCCServiceScreenCapture|/bin/zsh|1|2
+kTCCServiceScreenCapture|/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent|1|2
+kTCCServiceScreenCapture|/usr/bin/osascript|1|2
+kTCCServiceScreenCapture|/usr/libexec/sshd-keygen-wrapper|1|2
+kTCCServiceScreenCapture|org.python.python|0|2
+kTCCServiceUbiquity|com.apple.Safari|0|2
+kTCCServiceUbiquity|com.apple.finder|0|2
+kTCCServiceUbiquity|com.apple.identityservicesd|0|2
+kTCCServiceUbiquity|com.apple.imagent|0|2
+kTCCServiceUbiquity|com.apple.stocks.widget|0|2
+kTCCServiceUbiquity|com.apple.weather.widget|0|2
+################ replayd plist
+-rw-r--r--  1 admin  staff  368 Dec  5 02:17 /Users/admin/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist
+{
+  "/bin/zsh" => {
+    "kScreenCaptureAlertableUsageCount" => 1
+    "kScreenCaptureApprovalLastAlerted" => 2026-12-05 02:17:21 +0000
+    "kScreenCaptureApprovalLastUsed" => 2026-12-05 02:17:21 +0000
+    "kScreenCapturePrivacyHintDate" => 2099-01-01 00:00:00 +0000
+    "kScreenCapturePrivacyHintPolicy" => 2592000
+  }
+  "/opt/homebrew/Cellar/tart-guest-agent/0.15.0/bin/tart-guest-agent" => {
+    "kScreenCaptureAlertableUsageCount" => 1
+    "kScreenCaptureApprovalLastAlerted" => 2026-12-05 02:17:21 +0000
+    "kScreenCaptureApprovalLastUsed" => 2026-12-05 02:17:21 +0000
+    "kScreenCapturePrivacyHintDate" => 2099-01-01 00:00:00 +0000
+    "kScreenCapturePrivacyHintPolicy" => 2592000
+  }
+}

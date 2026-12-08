@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.agentimages.s1probe.exec</string>
+<key>ProgramArguments</key><array><string>/bin/zsh</string><string>-c</string><string>exec screencapture -v -V 3 /Users/admin/workspace/Agerpoint/agent-images/tests/sessions/results/mac/20261208T082510Z-screen-recording/la-exec.mov</string></array>
+<key>RunAtLoad</key><true/>
+<key>StandardOutPath</key><string>/Users/admin/workspace/Agerpoint/agent-images/tests/sessions/results/mac/20261208T082510Z-screen-recording/com.agentimages.s1probe.exec.out</string>
+<key>StandardErrorPath</key><string>/Users/admin/workspace/Agerpoint/agent-images/tests/sessions/results/mac/20261208T082510Z-screen-recording/com.agentimages.s1probe.exec.err</string>
+</dict></plist>
