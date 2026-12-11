@@ -22,9 +22,9 @@ The differences, side by side. Each section below has the detail and the source.
 | Root, apt, Docker | Yes | Yes | No |
 | Display | Per command (`xvfb-run`) | Xvfb at `:99`, started by the first shell | Xvfb at `:99`, started before the session |
 | Cold start | About 12 s | About 12 s from the cache; 2:45 to 3:55 while it builds | About 55 s |
-| Cache rebuild | n/a | After the environment's setup script or allowed hosts change, or about weekly; not when the repo's `setup.sh` changes | Nightly image build in CI |
+| Cache rebuild | n/a | After the environment's setup script or allowed hosts change, or about weekly; not when the repo's `setup.sh` changes | Weekly image build in CI (Sunday) |
 | Compute cost | None beyond the plan | None beyond the plan | About $0.37 an hour per session |
-| Toolchains | Set by Anthropic: Node 22, Go 1.24, Python 3.13 | Latest at the cache build | Latest at the nightly build |
+| Toolchains | Set by Anthropic: Node 22, Go 1.24, Python 3.13 | Latest at the cache build | Latest at the weekly build (locked where the lock pins) |
 | Other runtimes | Ruby, PHP, Bun, Maven, Gradle, Nix, Chrome, Postgres, Redis | The same as `cloud_default` | No |
 | Lolay session tools | About half of `core` | All of `core`, `proto`, `terraform` | All of `core`, `proto`, `terraform` |
 | Egress | Anthropic's proxy: allowlist, re-terminated TLS | The same | Direct, through Cloud NAT |
@@ -80,9 +80,9 @@ when that line, the allowed hosts or the week change, so a merged change to
 04:37 had none of #31's `/usr/local/bin` links, which merged at 04:46. To pick
 up a change at once, edit the environment's setup script (a comment line is
 enough); the next session rebuilds. So a session says when it's behind: the
-script records a fingerprint of `scripts/anthropic/setup.sh` and
-`images/toolsets` (`git ls-files -s`, so committed content only) with the
-checkout's path, and the SessionStart hook compares it with the session's fresh
+script records a fingerprint of its inputs (`scripts/anthropic/setup.sh`,
+`images/toolsets`, and linux's Dockerfile chain with the libraries that read
+it; `git ls-files -s`, so committed content only) with the checkout's path, and the SessionStart hook compares it with the session's fresh
 checkout. On a mismatch it shows a notice and tells the session to pass it on.
 
 Checked 2026-11-06 in a session that ran the script (208.7 s): the session-start
@@ -136,7 +136,7 @@ beyond the plan on Anthropic's VM.
 
 Anthropic's column is what this session's VM reports. The `agent-linux` column is
 what a build installs today, measured by running agent-linux's toolsets on the same
-VM (below); the deployed image is the last nightly's, so it can be a day behind.
+VM (below); the deployed image is the last weekly's or push's, so it can be a week behind.
 Everything from Ubuntu's archive is the same on both, since both are Ubuntu 24.04.
 
 | Tool | Anthropic `cloud_default` | `agent-linux` |
@@ -148,7 +148,7 @@ Everything from Ubuntu's archive is the same on both, since both are Ubuntu 24.0
 | Native headers | OpenSSL, zlib, libffi, SQLite, bzip2, xz, readline | The same, plus libpq |
 | git | 2.43 (Ubuntu) | The same (Ubuntu) |
 | gh | 2.89 | 2.103 |
-| jq | 1.7 (Ubuntu) | The same (Ubuntu) |
+| jq | 1.7 (Ubuntu) | 1.8 (Homebrew, first on PATH); Ubuntu's 1.7 stays at `/usr/bin/jq` |
 | ripgrep | 14.1 | 15.2 |
 | tmux | 3.4 | 3.8 |
 | age | 1.1 | 1.3 |
@@ -223,9 +223,9 @@ member's sessions in a shared environment read its variables" ([secrets.md](secr
 
 | | Anthropic `cloud_default` | `agent-linux` |
 | --- | --- | --- |
-| Claude Code | Preinstalled at `/opt/claude-code`, version set by Anthropic | Native installer at image build (`CLAUDE_VERSION`, default latest), one layer rebuilt per release |
-| `~/.claude/CLAUDE.md` | None from the image; a setup script can write one | Generated from the installed toolsets, plus the machine's facts (no sudo, storage, time limit) |
-| Hooks from the image | Anthropic's: setup-script-failure notice, git stop check | The shared Stop push reminder and the cloud SessionStart hook (outputs folder, session notice, storage facts) |
+| Claude Code | Preinstalled at `/opt/claude-code`, version set by Anthropic | Native installer at image build, at the version the type's lock records (`docker-bake.hcl`'s `CLAUDE_VERSION` is the constraint the lock resolves), one layer rebuilt per release |
+| `~/.claude/CLAUDE.md` | None from the image; a setup script can write one | Machine facts (no root, storage, the outputs bucket rule) plus notes on the installed toolsets that have a trap |
+| Hooks from the image | Anthropic's: setup-script-failure notice, git stop check | The shared Stop push reminder (`AGENT_STOP_PUSH_REMINDER=off` in a repo's `.claude/settings.json` `env` opts out) and the cloud SessionStart hook (outputs folder, session notice, storage and limit facts) |
 | Plugins and skills | The account's claude.ai plugins, synced in at start | Whatever the runner seeds from the image's `~/.claude`; whether claude.ai also syncs account plugins into self-hosted sessions isn't confirmed yet |
 
 ## Lolay's customizations on top of `cloud_default`
@@ -246,7 +246,10 @@ Gives an Anthropic environment `agent-linux`'s tools, and records how fast its
 sessions start.
 
 `scripts/anthropic/setup.sh` installs `agent-linux`'s toolsets in `agent-linux`'s
-order, with the same `install-toolset.sh`, timing each into
+order, read from its Dockerfiles' build chain (`cloud_toolsets linux` in
+`scripts/cloud/lib.sh`, base's `core` first) rather than a copy of the list, so a
+toolset added to `linux` or `base` reaches this environment too (`setup.sh toolsets`
+prints the list), with the same `install-toolset.sh`, timing each into
 `/var/log/agent-images-setup.tsv`. The environment's setup script is one line, and
 agent-images must be one of the session's repositories:
 

@@ -32,8 +32,8 @@ own.
 
 When a release does break something, pin just that one thing: a versioned formula or a
 base image digest, with a comment saying why and linking the upstream issue. Remove
-the pin once upstream is fixed. The README's version table records what was current at
-the last lookup; it doesn't pin anything.
+the pin once upstream is fixed. The version table in [docs/versions.md](../docs/versions.md)
+records what was current at the last lookup; it doesn't pin anything.
 
 On the GCP runners, "latest" is recorded and gated rather than taken on faith
 ([gcp.md](gcp.md), m4 and m5). From m4, every image carries a versions report
@@ -49,9 +49,15 @@ current.
 The CI gate is the exception. GitHub Actions are pinned to full commit SHAs, with the
 release tag in a comment: a tag can be moved, and the deploy jobs run these actions
 holding the production identity. Renovate (`.github/renovate.json`) bumps them in one
-weekly pull request that merges once CI passes; majors wait for review. CI installs the
-Packer version that `required_version` asks for, so a failing `make ci` points at a
-change in this repo rather than a tool update.
+weekly pull request that merges once CI passes; majors wait for review. The tools CI
+installs (Packer, shellcheck, shfmt) are pinned the same way: one version each in
+`scripts/ci/tools.env`, which every workflow reads and Renovate bumps in its own weekly
+pull request, so a failing `make ci` points at a change in this repo rather than a
+tool update, and two workflows can't lint or validate the same files at different
+versions. shellcheck and shfmt come from their projects' releases
+(`scripts/ci/install-lint-tools.sh`), not Ubuntu's or Homebrew's, since ci.yml runs on
+macOS and cloud-build on Ubuntu. A template's `required_version` is its floor, and
+CI's Packer must meet it.
 
 ## 2. Constraints
 
@@ -82,7 +88,8 @@ change in this repo rather than a tool update.
 | No secrets for sessions | Parity with Anthropic-hosted environments; secret-needing work stays in GitHub Actions ([secrets.md](secrets.md)) |
 | The guest user (`admin`) owns Homebrew; runner CLIs are casks | The base image's own setup; sessions can `brew install` what a project needs |
 | The runner upgrades its own cask at start | Rebuilds would otherwise be weekly; each `AGENT` upgrades only its own CLI |
-| The guest user is root in its VM (the base image's passwordless sudo) | Sessions can run installers that need root, and the host sets the hostname over `tart exec`. SSH with `admin`/`admin` stays on, reachable only from the host through Tart's NAT. The blast radius is one session's throwaway VM |
+| The guest user is root in its VM (the base image's passwordless sudo) | Sessions can run installers that need root, and the host sets the hostname over `tart exec`. The blast radius is one session's throwaway VM |
+| SSH (`admin`/`admin`) is for the build only | Packer provisions over it, and the template's last step disables Remote Login (`launchctl disable system/com.openssh.sshd`) for every later boot; at runtime the host reaches a VM only with `tart exec`, through Tart's guest agent. To debug a VM over SSH, turn it back on from the host: `tart exec <vm> sudo launchctl enable system/com.openssh.sshd`, then `tart exec <vm> sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist` |
 | Privacy permissions are pre-granted to the runner's `claude`, and to `/bin/zsh` and the Tart guest agent (`agent-grant-tcc`; `grant-privacy.sh` at build, `claude.sh` at runner start) | UI testing and screen recording need Screen Recording, Accessibility, synthetic input, Microphone (the Simulator asks), and Automation, and nobody is at a VM's screen to answer a consent dialog; one unanswered prompt blocks every later request. tccd checks the process that disclaimed its parent, here the runner's `claude` (`com.anthropic.claude-code`), as responsible for every session command, so grants to `/bin/zsh` never covered them (they still cover what launchd starts directly). `claude` moves path on every release and the runner upgrades it at each start, so a build-time path row would go stale: the runner start grants the new path before it starts the runner, so tccd has no cached decision for the new process. The host runner (`scripts/host-runner-run.sh`) never does this: it runs on the Owner's own Mac, so the grant needs `~/bin/agent-grant-tcc`, which only the image installs, and `CLAUDE_GRANT_TCC=false` is a second lock. So any session code can record the screen and drive the UI of its own throwaway VM. Automation covers System Events (menu bar, Dock), the Dock, DeviceHub and Simulator, Xcode, Finder, Safari, and Terminal; another target still prompts until it's added |
 | One image, SIP stays off | A variant with SIP on would double the ~150 GB image per host, and re-enabling it (even as the last build step) would block the runtime grants, add recoveryOS keystroke automation to every build, and buy little: each session already has root in a VM thrown away after it. Re-enabling it last stays a possible follow-up for customer-like fidelity (Owner, 2026-12-08) |
 | Stored login-items announcements are cleared at the end of the build | "Multiple Extensions Added" and "zsh can run in the background" are alerts stored during the build; Notification Center shows them again at every login until dismissed, so every VM would start with them over its UI. `clear-notifications.sh` deletes only that sender's records; app notifications are untouched. The sender itself can't be silenced on macOS 27 (it ignores and resets its per-app notification settings, and disabling its agents doesn't stop it), so a session that adds a background item still sees one live announcement |
@@ -93,7 +100,7 @@ change in this repo rather than a tool update.
 | Runners start at host login | Hosts are Macs with a display. After a restart, either log in each time (FileVault on) or use automatic login (FileVault off); macOS allows automatic login only without FileVault |
 | Android on a Linux host, one LXD VM per session | The emulator stays inside the session's VM with nested KVM; LXD is Tart's counterpart (ephemeral copy-on-write clones, `lxc exec`, image publish) and Ubuntu's first-party VM manager ([linux.md](linux.md)) |
 | Linux host scripts mirror the macOS ones | Same contracts and file layout; merged into one platform layer only after both hosts have run on hardware |
-| A host runner for what a VM can't do | Apple Intelligence isn't available in a macOS guest. One `claude self-hosted-runner` on the Mac itself, as the logged-in user ([README](../README.md#host-runner-no-vm)) |
+| A host runner for what a VM can't do | Apple Intelligence isn't available in a macOS guest. One `claude self-hosted-runner` on the Mac itself, as the logged-in user ([runbooks/host-runner.md](../runbooks/host-runner.md)) |
 | The host runner skips the orchestrator | The orchestrator keeps the secret out of a VM and starts one per session; on the host there's no VM, and a session running as the host user can read the Keychain anyway. The script reruns `claude.sh` after each session; `--remove-session-state` is the cleanup |
 | The host runner runs as the logged-in user, without the git proxy | A second macOS user is a hassle and may not get Apple Intelligence; the git proxy and `--configure-git` would rewrite that user's `~/.gitconfig`, so sessions use the user's own git and SSH keys. Its own environment and secret, and always `--lock-to-account` (the email of the account its Claude config directory is logged in to: `~/.claude` unless `HOST_CLAUDE_CONFIG_DIR` or `CLAUDE_CONFIG_DIR` says otherwise): whoever can pick the environment in claude.ai gets a shell as that user |
 | The host runner's environment comes from the login shell in a chosen directory | Sessions get the same tools and per-directory context (fish markers, `loadenv`) as a shell there. run and the LaunchAgent both start from launchd's minimal environment, so the two match |
@@ -112,7 +119,10 @@ session, and each missing standby runner, the orchestrator runs `hooks/spawn-run
    none free exits 1, so the session waits in Anthropic's queue and is re-offered.
 3. Copy the work order (mode 600), submit `scripts/runner-once.sh <vm>` as launchd job
    `com.agent-images.<vm>`, and return. Any unexpected failure releases the claim and
-   exits 1; exit 2 (don't retry) is only for a missing `vms/runner.env`.
+   exits 1; exit 2 (don't retry) is only for a broken setup: a missing
+   `vms/runner.env`, or a `CLAUDE_RUNNER_WORK_ORDER_FILE` or `CLAUDE_RUNNER_ORDER_ID`
+   the orchestrator didn't set (`require` in `hooks/lib.sh`, shared with the Linux and
+   GCP hooks, r1.f22).
 
 `runner-once.sh` clones the image, starts it, runs `EPHEMERAL=true
 ENVIRONMENT_SECRET_FILE=<work order> vm-configure --config vms/runner.env <vm>`, deletes
@@ -123,7 +133,9 @@ SIGTERM (`runner-stop`, `runner-uninstall`) does the same early. At startup the
 orchestrator script reclaims claims whose job died (a host crash).
 
 The environment secret never enters a VM. Each VM registers with a single-use work
-order that's spent at registration, so a session that reads it gets nothing usable.
+order that's spent at registration, so a session that reads it gets nothing usable. A
+debug VM (`make vm-up`) takes its own Keychain item, a separate environment's key;
+`vm-configure` has no fallback to the orchestrator's and refuses a copy of it.
 
 In the guest:
 
@@ -132,7 +144,9 @@ In the guest:
    `~/.zprofile` (`brew shellenv`, then `~/bin`). It reads `~/.config/agent-runner/runner.env`. If it's
    missing, it exits and launchd waits for the file (`KeepAlive` / `PathState`).
 3. It execs `~/bin/agent-runner-<AGENT>`, which runs `brew upgrade --cask` for its
-   own CLI (`claude-code@latest`), makes sure the user has an iPhone simulator
+   own CLI (`claude-code@latest`), clears Gatekeeper's quarantine on it
+   (`agent-clear-quarantine`), grants it the privacy permissions (`agent-grant-tcc`,
+   §3), makes sure the user has an iPhone simulator
    (`agent-ensure-simulator`; devices are per user, and this is the first moment the
    GUI session exists), and then starts the runner.
 4. The runner exits (Claude exits after every session by default). With
@@ -142,14 +156,19 @@ In the guest:
 
 Alongside, LaunchAgent `com.agent-images.watchdog` runs `~/bin/agent-runner-watchdog`
 every 30 s. It reads each session's git proxy port from
-`~/workspace/_sessions/<id>.gitconfig`; two refused connections in a row mean the relay
-is gone. It logs to `~/Library/Logs/agent-runner-watchdog.{out,err}`, and with
+`~/workspace/_sessions/<id>.gitconfig`. When that port refuses, it asks every loopback
+listener for `/__agentproxy/status` and, if one is a live relay signing with the
+session's `sslCAInfo`, writes that relay's port back into the gitconfig, the README and
+the `gh` shim: a nested `claude` (`claude plugin validate`, `claude mcp list`) rewrites
+them to its own short-lived relay (anthropics/claude-code#96856) while the session's
+relay stays up. With no live relay, two refusals in a row mean the session's relay is
+gone. It logs to `~/Library/Logs/agent-runner-watchdog.{out,err}`, and with
 `WATCHDOG_ACTION=terminate` sends the runner SIGTERM so the session requeues.
 
 | File in the guest | Written by | Mode |
 | --- | --- | --- |
 | `~/.config/agent-runner/runner.env` | `vm-configure` from `vms/runner.env` (`vms/<vm>.env` for a debug VM) | 600 |
-| `~/.claude-runner/environment-secret` | `vm-configure`: the work order (runner VMs) or the Keychain secret (debug VMs) | 600 |
+| `~/.claude-runner/environment-secret` | `vm-configure`: the work order (runner VMs), or the debug VM's own Keychain item (account `<vm>`, a separate environment's key; never `default`, the orchestrator's) | 600 |
 
 `runner.env` is written last, so launchd never starts a runner with missing secrets.
 
@@ -166,7 +185,7 @@ its VM back and resumes on a fresh one), and `--kill-session-after-min 480`; and
 `--lock-to-account` if set. Each is a setting in `vms/runner.env`. The label, which is
 also the guest's hostname, is `RUNNER_LABEL_PREFIX` (default the host's
 `LocalHostName`) plus the VM name. `--environment-secret-file` holds the
-orchestrator's work order on runner VMs, the environment secret on debug VMs.
+orchestrator's work order on runner VMs, a separate environment's key on debug VMs.
 `/healthz` on port 8080 in the guest. The LaunchAgent writes the runner's stdout to
 `~/Library/Logs/agent-runner.out` and stderr to `.err`, and gives it 120 s to drain on
 stop; in ephemeral mode `agent-runner` forwards SIGTERM to it.

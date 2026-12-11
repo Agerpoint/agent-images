@@ -99,11 +99,14 @@ PKR_VAR_base_image ?= ghcr.io/cirruslabs/macos-$(MACOS_CODENAME)-xcode:latest
 
 # The GCP runners (specs/gcp.md): the Cloud Run images, the orchestrator
 # container, the hook and the deploy scripts. Built and tested on Linux with
-# Docker; the deploy itself runs only from main, in GitHub Actions.
-CLOUD_SCRIPTS := $(wildcard images/cloud/*.sh images/cloud/runner/*.sh images/cloud/runner/claude/hooks/*.sh \
+# Docker; the deploy itself runs only from main, in GitHub Actions. With them,
+# the scripts CI installs its tools with (scripts/ci), which both workflows run,
+# and the setup script that gives Anthropic's cloud agent-linux's toolsets
+# (scripts/anthropic), so a session's gate (cloud-lint) lints them too.
+CLOUD_SCRIPTS := $(wildcard images/cloud/*.sh images/cloud/base/*.sh images/cloud/runner/*.sh images/cloud/runner/claude/hooks/*.sh \
                    images/toolsets/*.sh images/toolsets/*/*.sh \
-                   images/cloud/orchestrator/*.sh scripts/cloud/*.sh hooks/gcp/*.sh \
-                   images/android/gce/*.sh images/android/gce/files/*.sh) hooks/gcp/spawn-runner
+                   images/cloud/orchestrator/*.sh scripts/cloud/*.sh scripts/ci/*.sh scripts/anthropic/*.sh hooks/lib.sh hooks/gcp/*.sh \
+                   images/android/*.sh images/android/gce/*.sh images/android/gce/files/*.sh) hooks/gcp/spawn-runner
 # Every Cloud Run type (the BACKEND=run files in infra/gcp) and the orchestrator:
 # what TYPE=all and cloud-ci build, and the pull request check's matrix.
 CLOUD_TARGETS = $(shell scripts/cloud/changed-targets.sh --all | jq -r '.types[].type, "orchestrator"')
@@ -115,9 +118,9 @@ CLOUD_WORKFLOWS := $(wildcard .github/workflows/cloud-*.yml) .github/workflows/l
 ACTIONLINT_VERSION := v1.7.12
 # TYPE=all builds every type and the orchestrator (CLOUD_TARGETS).
 TYPE ?= linux
-# The orchestrator's Claude Code: an exact version or a channel. Runner types
-# take theirs from their lock (scripts/cloud/bake.sh).
-CLAUDE_VERSION ?= latest
+# CLAUDE_VERSION=<version or channel> builds the orchestrator with that Claude
+# Code; unset, it takes the bake file's ORCHESTRATOR_CLAUDE_VERSION, the newest.
+# Runner types take theirs from their lock (scripts/cloud/bake.sh).
 
 SHELL_SCRIPTS := $(wildcard $(MACOS_DIR)/scripts/*.sh $(MACOS_DIR)/files/*.sh \
                    $(SHARED_DIR)/*.sh $(SHARED_DIR)/runners/*.sh $(SHARED_DIR)/claude/hooks/*.sh \
@@ -149,11 +152,16 @@ init: ## Install Packer plugins (build hosts) and create .env if missing
 	@if command -v packer >/dev/null 2>&1; then packer init $(MACOS_DIR); \
 	else printf 'packer not found; skipping plugin install (fine on a run host).\n'; fi
 
-doctor: ## Check this host with triage (read-only). MODE=run|build (macOS); Linux has one profile
+doctor: ## Check this host with triage (read-only). MODE=run|build (macOS); a session: MODE=android adds Packer; Linux has one profile
 ifneq ($(AGENT_TYPE),)
 	@# A Cloud Run runner session (AGENT_TYPE is set) isn't a host: the Linux
-	@# profile's checks (VT-x, LXD, vms/runner.env) would all fail there.
-	@printf 'doctor: inside a %s runner session; the host checks do not apply\n' "$(AGENT_TYPE)"
+	@# profile's checks (VT-x, LXD, vms/runner.env) would all fail there, so it
+	@# checks what make cloud-lint and make cloud-test need instead (MODE's
+	@# default, run), plus Packer for make cloud-lint MODE=android.
+	@command -v triage >/dev/null 2>&1 || { printf 'triage not found; see https://github.com/lolay/triage\n' >&2; exit 1; }
+	@case "$(MODE)" in run) profile=session;; android) profile=session-android;; \
+	  *) printf 'MODE must be run or android in a session\n' >&2; exit 1;; esac; \
+	triage --profile "$$profile"
 else ifeq ($(HOST_OS),Linux)
 	@command -v triage >/dev/null 2>&1 || { printf 'triage not found; see https://github.com/lolay/triage\n' >&2; exit 1; }
 	triage --profile linux --var image_ref=$(IMAGE_REF)
@@ -165,11 +173,17 @@ else
 endif
 
 host-setup: ## Linux: set up this host (KVM nesting, LXD with a ZFS pool, claude, lingering)
-	@[ "$(HOST_OS)" = "Linux" ] || { printf 'make host-setup is for the Linux host; see README for macOS\n' >&2; exit 1; }
+	@[ "$(HOST_OS)" = "Linux" ] || { printf 'make host-setup is for the Linux host; see runbooks/mac-host.md for macOS\n' >&2; exit 1; }
 	scripts/linux/host-setup.sh
 
 build: ## Build the image: macOS on the newest Xcode image for this host's macOS; Linux via LXD
 ifeq ($(HOST_OS),Linux)
+	@# ALLOW_STDERR publishes a build that isn't green, so it's for one build: the
+	@# command line or the environment. Assigned in .env (any form: =, +=, ?=, :=,
+	@# export, override), which this file exports to every target, it would
+	@# publish every bad build; make's origin says where it came from.
+	@case "$(origin ALLOW_STDERR)" in undefined | environment | "command line") ;; \
+	  *) printf 'ALLOW_STDERR is set in .env, so every build that is not green would publish; remove it and pass it for one build: ALLOW_STDERR=1 make build\n' >&2; exit 1 ;; esac
 	scripts/linux/build-image.sh
 else
 	@[ -n "$(MACOS_CODENAME)" ] || { printf 'No Cirrus image codename for macOS %s; add MACOS_CODENAME_%s to the Makefile\n' \
@@ -196,10 +210,22 @@ format: ## Auto-fix Packer and shell formatting
 	packer fmt -recursive $(MACOS_DIR)
 	shfmt -w $(SHELL_SCRIPTS)
 
-test: ## Validate the Packer build and run helper unit tests
+test: ## Validate the macOS Packer template (packer validate); the unit tests are make cloud-test
 	packer validate $(MACOS_DIR)
 
-ci: lint test ## Run the full pre-push gate (what CI runs)
+# The gate is lint + test, what ci.yml runs on macOS. A cloud session (AGENT_TYPE
+# set) can't run those (plutil, the macOS template) or cloud-ci's image builds (no
+# Docker), so there it's the cloud half of cloud-build.yml: cloud-lint and
+# cloud-test, with MODE passed through (MODE=android adds the android template).
+# It matches make doctor's profile for the same MODE, so a passing doctor means
+# the gate can run.
+ifneq ($(AGENT_TYPE),)
+CI_GATE := cloud-lint cloud-test
+else
+CI_GATE := lint test
+endif
+
+ci: $(CI_GATE) ## Run the pre-push gate (what CI runs; in a cloud session cloud-lint cloud-test, MODE=android adds the android template)
 
 pre-commit: ci ## Run the local gate before committing or pushing (alias of ci)
 
@@ -330,33 +356,49 @@ cloud-smoke: ## Check a built image's toolset record, then run its binary checks
 	docker run --rm -v /scratch -v /mnt/outputs --tmpfs /mnt/datasets:ro \
 	  agent-$(TYPE):local smoke $(SMOKE)
 
-cloud-lint: ## Lint the cloud scripts, workflows and settings, and validate the android Packer template (no writes; needs Go for actionlint)
+# cloud-lint's MODE=android steps: the android Compute Engine template's Packer
+# checks. Behind MODE so a session that doesn't touch the template doesn't need
+# Packer, which the linux image doesn't ship: make doctor's session profile leaves
+# it out, and MODE=android (session-android) adds it.
+define CLOUD_LINT_ANDROID
+packer init $(ANDROID_GCE_DIR) >/dev/null
+packer fmt -check -recursive $(ANDROID_GCE_DIR)
+packer validate -var project_id=check -var zone=check -var network=check -var subnetwork=check -var image_name=agent-android-check -var image_family=agent-android-check -var commit=check $(ANDROID_GCE_DIR)
+endef
+
+cloud-lint: ## Lint the cloud scripts, workflows and settings; MODE=android adds the android Packer template (no writes; needs Go, and Packer for android)
+	@case "$(MODE)" in run|android) ;; *) printf 'MODE must be run or android for cloud-lint\n' >&2; exit 1;; esac
 	shellcheck -x $(CLOUD_SCRIPTS)
 	shfmt -d $(CLOUD_SCRIPTS)
 	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION) $(CLOUD_WORKFLOWS)
-	packer init $(ANDROID_GCE_DIR) >/dev/null
-	packer fmt -check -recursive $(ANDROID_GCE_DIR)
-	packer validate -var project_id=check -var zone=check -var network=check -var subnetwork=check \
-	  -var image_name=agent-android-check -var commit=check $(ANDROID_GCE_DIR)
 	@jq empty images/cloud/runner/claude/settings.json && printf '%s: OK\n' images/cloud/runner/claude/settings.json
+	$(if $(filter android,$(MODE)),$(CLOUD_LINT_ANDROID))
 
 cloud-test: ## Run the cloud unit tests (Linux: they use /proc and GNU tools)
 	@[ "$(HOST_OS)" = "Linux" ] || { printf 'make cloud-test needs Linux (/proc, GNU date); CI runs it\n' >&2; exit 1; }
 	python3 -m unittest discover -s tests/unit
 
+# cloud-ci is the whole pull request check, so its cloud-lint always takes in
+# the android template.
+cloud-ci: override MODE := android
 cloud-ci: cloud-lint cloud-test ## Lint, unit tests and a build of every cloud image, no push (the pull request check)
 	@for target in $(CLOUD_TARGETS); do \
 	  CLAUDE_VERSION=$(CLAUDE_VERSION) scripts/cloud/bake.sh "$$target" || exit 1; \
 	done
 
 # The lock's diff, or the whole candidate when the type has no lock yet. The
-# watch (m5) writes locks through pull requests; WRITE=1 is for seeding one by
-# hand or checking a constraint change before its pull request.
-cloud-lock: ## Resolve a runner type's lock from upstream now and show what moved (Linux, Docker, Homebrew): TYPE=linux [WRITE=1 writes it]
-	@set -o pipefail; lock=images/cloud/$(TYPE)/versions.lock; new="$$(mktemp)"; \
+# watch (m5) writes locks through pull requests, and cloud-build resolves a new
+# type's first one (scripts/cloud/new-lock.sh). WRITE=1 is for a local
+# `make cloud-build` against a candidate lock (bake-args overrides a release pin
+# with the lock's value, so trying a pin change takes the lock rewritten). That
+# lock is never committed: the watch and cloud-build write the ones in git.
+cloud-lock: ## Resolve a runner type's lock from upstream now and show what moved (Linux, Docker, Homebrew): TYPE=linux [WRITE=1 writes it for a local cloud-build, never to commit]
+	@set -o pipefail; lock="$$(scripts/cloud/lock.sh path $(TYPE))" || exit 1; new="$$(mktemp)"; \
 	scripts/cloud/lock.sh resolve $(TYPE) >"$$new" || { rm -f "$$new"; exit 1; }; \
 	if [ -f "$$lock" ]; then scripts/cloud/lock.sh diff "$$lock" "$$new"; else cat "$$new"; fi; \
-	if [ -n "$(WRITE)" ]; then mv "$$new" "$$lock"; printf 'wrote %s\n' "$$lock"; else rm -f "$$new"; fi
+	if [ -n "$(WRITE)" ]; then scripts/cloud/lock.sh write $(TYPE) <"$$new" || { rm -f "$$new"; exit 1; }; \
+	  printf 'wrote %s\n' "$$lock"; fi; \
+	rm -f "$$new"
 
 cloud-targets: ## Print every Cloud Run type and the orchestrator, one a line: what TYPE=all and cloud-ci build
 	@printf '%s\n' $(CLOUD_TARGETS)

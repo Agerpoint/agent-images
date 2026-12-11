@@ -62,8 +62,9 @@ for `SimulatorTrampoline.xpc`. If one is there, name its client from
 ## 6. Git and report
 
 Commit `$OUT` on the session's branch and push; no pull request. Keep the videos
-out of git if they pass 10 MB (copy them to `$AGENT_OUTPUTS`, list the paths in the
-report) and commit the frames, `contact.png`, `after.png`, `tcc.log` and
+out of git if they pass 10 MB: a `mac` VM has no outputs bucket (`$AGENT_OUTPUTS` is
+the GCP types'), so leave them in `$OUT` uncommitted and give each one's size and
+duration in the report. Commit the frames, `contact.png`, `after.png`, `tcc.log` and
 `results.tsv`. Write `report.md` in the format from [README.md](README.md), with the
 checks above, the display size and capture size, and which client tccd named as
 responsible. End the session with the check table.

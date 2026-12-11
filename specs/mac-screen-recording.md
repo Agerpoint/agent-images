@@ -1,6 +1,6 @@
 # Screen recording on mac runner VMs
 
-Status: approved 2026-12-08, s2 to s4 done and pushed (PR draft); s5 is the Owner gate. Owner: not needed. Branch: `claude/upbeat-lamport-r556pz`.
+Status: approved 2026-12-08, s2 to s4 merged (Agerpoint/agent-images#2); s5 is the Owner gate. Owner: not needed. Branch: `claude/upbeat-lamport-r556pz`.
 Handle: kestrel
 Budget: about $3 for the run (API-equivalent): s2-s4 on Sonnet high, one Opus `/code-review`, the PR driver, the s5 smoke session. Spent: not measured (one Sonnet high session for s2 to s4).
 
@@ -62,7 +62,7 @@ Modifies:
 - `tests/unit/test_shared_runner.py`
 - `images/macos/Brewfile`
 - `specs/design.md`
-- `README.md`
+- `docs/versions.md` (`README.md` until the 2026-12-11 upstream sync moved its tables)
 - `tests/sessions/mac.md`
 - `scripts/runner-once.sh`
 - `Makefile`
@@ -154,7 +154,7 @@ Checks: `make lint` passes. The smoke itself runs in s5.
 `specs/design.md`: §2 gains "SIP is off, inherited from the Cirrus base image"; §3's
 privacy row names `claude` as the responsible process, the runtime grant, why a
 build-time path row can't work, the host-runner exclusion, and the SIP-off rationale
-(the Owner's decision above). `README.md` mentions ffmpeg in the image packages row.
+(the Owner's decision above). `docs/versions.md` mentions ffmpeg in the image packages row.
 `tests/sessions/mac.md` links `screen-recording.md`, and its "Simulator window" wording
 becomes DeviceHub. Remove `specs/handoffs/plan-screen-recording-kestrel.md` and
 `specs/handoffs/prompt-s1-screen-recording-kestrel.md` (this file replaces them).

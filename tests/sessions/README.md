@@ -12,6 +12,7 @@ any change to its image beyond a version bump, and whenever something feels off.
 | `linux-gpu` | [linux-gpu.md](linux-gpu.md) | The GPU is the one the session gets: CUDA compiled for it, PyTorch on it, OpenGL and Vulkan on it rather than in software, and a path-traced image rendered on it |
 | `3d-gpu` | [3d-gpu.md](3d-gpu.md) | 3D reconstruction end to end on the GPU: a synthetic scene rendered in Blender, COLMAP on CUDA, dense stereo, Gaussian splatting, all scored against ground truth, and a flythrough video comparing the splats with the true scene |
 | `mac` | [mac.md](mac.md) | Mac development: a SwiftUI app built and tested on the iOS Simulator, a Swift package on macOS |
+| `mac` | [screen-recording.md](screen-recording.md) | Screen recording and UI automation with no consent prompt: the runner's `claude` holds the grants, and a recording comes out at 3840x2160 |
 
 ## Running one
 

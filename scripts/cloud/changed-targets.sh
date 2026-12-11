@@ -11,11 +11,12 @@
 # Prints {"types": [{"type": "linux", "build": true}, ...], "vms": [{"type":
 # "android"}, ...], "orchestrator": bool, "prune": bool}. types are the Cloud
 # Run types (BACKEND=run, the default): build is false when only the type's env
-# file changed, so the deploy rewrites the job and reuses the live image. vms
+# file changed, so the deploy rewrites the job and reuses the live image, unless
+# base had no job to reuse (deployed_at_base). vms
 # are the Compute Engine types (BACKEND=compute) whose image needs a Packer
 # build; their env file alone rebuilds nothing, since the hook reads it from
-# the orchestrator image. prune is true when a type's env file was deleted, so
-# its jobs and images go too. A base that isn't a commit here (none yet, or
+# the orchestrator image. prune is true when a type's env file was deleted (or
+# renamed), so its jobs, VMs and images go too. A base that isn't a commit here (none yet, or
 # gone after a force push) means everything. Run from the repo root.
 set -euo pipefail
 
@@ -31,6 +32,12 @@ elif [[ "${1:-}" == "--schedule" ]]; then
 	schedule="$2"
 elif (($# == 2)); then
 	base="$1" head="$2"
+	# A head that isn't here is an error, never an empty diff: that would
+	# deploy, or build on a pull request, nothing.
+	git cat-file -e "$head^{commit}" 2>/dev/null || {
+		printf '%s: head %s is not a commit here\n' "$(basename "$0")" "$head" >&2
+		exit 1
+	}
 	if [[ -z "$base" ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
 		all=true
 	fi
@@ -47,8 +54,14 @@ mapfile -t types < <(gcp_types)
 changed=()
 deleted=()
 if ! $all && [[ -z "$schedule" ]]; then
-	mapfile -t changed < <(git diff --name-only "$base" "$head")
-	mapfile -t deleted < <(git diff --name-only --diff-filter=D "$base" "$head" -- 'infra/gcp/*.env')
+	# --no-renames: a renamed file is its old path deleted and its new one
+	# added, so renaming a type's env file prunes the old type (r1.f7).
+	# Read into variables, not `mapfile < <(...)`: a failed process substitution
+	# doesn't fail mapfile, and an empty list would build and deploy nothing.
+	diff="$(git diff --name-only --no-renames "$base" "$head")"
+	gone="$(git diff --name-only --no-renames --diff-filter=D "$base" "$head" -- 'infra/gcp/*.env')"
+	[[ -z "$diff" ]] || mapfile -t changed <<<"$diff"
+	[[ -z "$gone" ]] || mapfile -t deleted <<<"$gone"
 fi
 
 touched() {
@@ -64,12 +77,18 @@ touched() {
 
 # What every type is built from. A toolset's own directory rebuilds only the
 # types that install it (cloud_image_paths); the scripts beside them, every type.
-# (A * in these patterns also matches /, so the scripts are named outright.)
+# lock.sh and the lib.sh it reads a type's toolsets with are build inputs too:
+# the deploy's build arguments are `lock.sh bake-args` (the lock's lines as
+# *_VERSION and the rest, and APT_PINS from the package lists), so a change to
+# either changes what every type is built with (r3.f4). (A * in these patterns
+# also matches /, so the scripts are named outright.)
 readonly every_type=(
 	"images/shared/*" "images/toolsets/install-toolset.sh" "images/toolsets/write-claude-md.sh"
-	"images/toolsets/toolset-checks.sh" "images/toolsets/write-versions.sh" "images/toolsets/skills/*"
+	"images/toolsets/toolset-checks.sh" "images/toolsets/toolset-profile.sh" "images/toolsets/write-versions.sh"
+	"images/toolsets/skills/*"
 	"images/cloud/entrypoint.sh" "images/cloud/runner/*"
 	"images/cloud/docker-bake.hcl" ".dockerignore" "infra/gcp/project.env"
+	"scripts/cloud/lock.sh" "scripts/cloud/lib.sh"
 )
 
 # vm_image_paths <type>: a Compute Engine type's image is built by Packer from
@@ -85,7 +104,8 @@ vm_image_paths() {
 # What every Compute Engine image is built from, besides its own paths.
 readonly every_vm=(
 	"images/shared/*" "images/toolsets/install-toolset.sh" "images/toolsets/write-claude-md.sh"
-	"images/toolsets/toolset-checks.sh" "images/toolsets/write-versions.sh" "images/toolsets/skills/*"
+	"images/toolsets/toolset-checks.sh" "images/toolsets/toolset-profile.sh" "images/toolsets/write-versions.sh"
+	"images/toolsets/skills/*"
 	"infra/gcp/project.env"
 )
 
@@ -102,6 +122,22 @@ if [[ -n "$schedule" ]]; then
 	exit 0
 fi
 
+# deployed_at_base <type>: whether <type> had a job at base, the last successful
+# push deploy: its env file was there without DEPLOY=false. An env-only change to
+# a type that didn't (a new env file, or DEPLOY=false just removed) has no live
+# image for deploy.sh's --live to reuse, so it builds. Reads base's files with
+# the same parser as everything else (gcp_deploys).
+base_env=""
+deployed_at_base() {
+	if [[ -z "$base_env" ]]; then
+		base_env="$(mktemp -d)"
+		trap 'rm -rf "$base_env"' EXIT
+	fi
+	git show "$base:infra/gcp/project.env" >"$base_env/project.env" 2>/dev/null &&
+		git show "$base:infra/gcp/$1.env" >"$base_env/$1.env" 2>/dev/null &&
+		AGENT_GCP_ENV_DIR="$base_env" gcp_deploys "$1"
+}
+
 entries=()
 vms=()
 for type in "${types[@]}"; do
@@ -113,16 +149,21 @@ for type in "${types[@]}"; do
 		continue
 	fi
 	mapfile -t own < <(cloud_image_paths "$type")
-	if $all || touched "${every_type[@]}" "${own[@]}"; then
+	if $all || touched "${every_type[@]}" "${own[@]}" ||
+		{ touched "infra/gcp/$type.env" && gcp_deploys "$type" && ! deployed_at_base "$type"; }; then
 		entries+=("$(jq -cn --arg type "$type" '{type: $type, build: true}')")
 	elif touched "infra/gcp/$type.env" "scripts/cloud/job-spec.sh"; then
 		entries+=("$(jq -cn --arg type "$type" '{type: $type, build: false}')")
 	fi
 done
 
+# The orchestrator image's build inputs beside its own directory: the hooks
+# (hooks/lib.sh and hooks/gcp), the apt settings and the installer whose
+# apt_update its build sources (images/cloud/orchestrator/Dockerfile).
 orchestrator=false
-if $all || touched "hooks/gcp/*" "images/cloud/orchestrator/*" "infra/gcp/*.env" \
-	"images/cloud/docker-bake.hcl" ".dockerignore"; then
+if $all || touched "hooks/lib.sh" "hooks/gcp/*" "images/cloud/orchestrator/*" "infra/gcp/*.env" \
+	"images/cloud/docker-bake.hcl" ".dockerignore" \
+	"images/cloud/base/apt-build.conf" "images/toolsets/install-toolset.sh"; then
 	orchestrator=true
 fi
 

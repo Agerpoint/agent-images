@@ -12,8 +12,9 @@ every cloud type inherits whatever the Android image needed, and the Android ima
 inherits whatever the cloud base wanted:
 
 - Every Cloud Run image ships OpenJDK, the emulator's runtime libraries and
-  `cpu-checker`, on a platform with no KVM. The cloud `CLAUDE.md` says there's no
-  Android SDK; it doesn't mention the JDK that's there by accident.
+  `cpu-checker`, on a platform with no KVM. (Then: the cloud `CLAUDE.md` said there's no Android
+  SDK and didn't mention the JDK that's there by accident. It now holds machine
+  facts only, and the JDK is the `jvm` toolset's, listed in `versions.md`.)
 - The Android image picked up Go, Rust, protobuf, Terraform and Chromium's libraries
   in 367b823 because the cloud base wanted them.
 - A change to the Android image's package list rebuilds every Cloud Run type
@@ -53,13 +54,23 @@ plus an ordered list of toolsets, and nothing is inherited from another type.
 images/toolsets/
   <name>/packages.txt   apt packages (Linux only), optional
   <name>/Brewfile       Homebrew formulae, optional (Linux and macOS)
-  <name>/install.sh     anything else (rustup toolchain, tenv, tflint, the SDK), optional
+  <name>/install.sh     anything else (rustup toolchain, tenv, tflint, the SDK), optional;
+                        runs under install-toolset.sh, with its helpers (next paragraph)
+  <name>/build-packages.txt  apt packages a type's builder stage installs for this
+                        toolset (3d: COLMAP's), optional; locked with packages.txt
   install-toolset.sh    installs one toolset: apt list, then Brewfile, then install.sh
 ```
 
+`install.sh` and the scripts beside it run under `install-toolset.sh`, which exports
+its helpers to them: `log`, `die`, `apt`, `apt_update`, `apt_entries`, `apt_list`, `install_apt`,
+`install_apt_packages` and `github_latest` (the header of `install-toolset.sh` has each one's contract). So an
+`install.sh` doesn't run on its own, and a script a type's builder stage runs itself
+(3d's `build-colmap.sh`) sources `install-toolset.sh` to get them. A release tool's
+`NAME_VERSION` and `NAME_RELEASES` follow [gcp.md](gcp.md#the-lock), "The lock".
+
 | Toolset | Contents | Why it's a unit |
 | --- | --- | --- |
-| `core` | Homebrew itself; apt: build-essential, curl, ca-certificates, file, procps, zip, unzip, mandoc; Brewfile: gh, git, jq, ripgrep, tmux, age, sops, shellcheck, actionlint, nowline, triage | Every session on every platform. The Brewfile is the Mac's session tools too, so they're defined once |
+| `core` | Homebrew itself; apt: build-essential, curl, ca-certificates, file, procps, zip, unzip, mandoc; Brewfile: gh, git (the Mac's; Linux's is apt's), jq (on Linux too, ahead of apt's, which runs only before Homebrew is on PATH), ripgrep, tmux, age, sops, shellcheck, shfmt, actionlint, nowline, triage | Every session on every platform. The Brewfile is the Mac's session tools too, so they're defined once |
 | `native` | apt: pkg-config, cmake, ninja-build, and the headers native builds look for (libssl-dev, zlib1g-dev, libffi-dev, libsqlite3-dev, libpq-dev, libbz2-dev, liblzma-dev, libreadline-dev), sqlite3, postgresql-client | The gap a no-sudo session can't fill: `cargo build` of anything on `openssl-sys`, or a Python package with a C extension and no wheel, fails without these |
 | `node` | node, pnpm | |
 | `python` | Homebrew's python, uv, ruff, pre-commit | Latest CPython for general work. Not for `gis` or `3d-gpu` (below) |
@@ -73,9 +84,9 @@ images/toolsets/
 | `android-rust` | Rust's Android targets (aarch64, armv7, x86_64) and cargo-ndk | Rust libraries for an Android app, against the `android` toolset's NDK. Needs `rust` and `android` |
 | `android-go` | gomobile and gobind | Go libraries for an Android app (`.aar`), against the same NDK. Needs `go` and `android` |
 | `gis` | uv, and a pixi environment from conda-forge: GDAL, PDAL with python-pdal, QGIS with PyQGIS, rasterio, geopandas, shapely, pyproj, pystac-client, rioxarray, DuckDB with its spatial extension | Below |
-| `gpu` | GLVND's EGL and GLES, Vulkan's loader and vulkaninfo with Mesa's lavapipe, nvtop, VirtualGL (its own release), vendor files pointing EGL and Vulkan at the driver Cloud Run mounts (`/usr/local/nvidia/lib64`), and `agent-cuda-probe`; CUDA's `PATH` and `CUDA_HOME` | The GPU types' last tools layer (m3): the CUDA toolkit comes with the base, the driver from the host, and this routes to it. Last rather than in the base while GPU rendering on Cloud Run is being worked out, so a change to it rebuilds only itself |
+| `gpu` | GLVND's EGL and GLES, Vulkan's loader and vulkaninfo with Mesa's lavapipe, nvtop, ffmpeg (Ubuntu's, with NVENC), VirtualGL (its own release), vendor files pointing EGL and Vulkan at the driver Cloud Run mounts (`/usr/local/nvidia/lib64`), and `agent-cuda-probe`; CUDA's `PATH` and `CUDA_HOME` | The GPU types' last tools layer (m3): the CUDA toolkit comes with the base, the driver from the host, and this routes to it. Last rather than in the base while GPU rendering on Cloud Run is being worked out, so a change to it rebuilds only itself |
 | `display` | Xvfb (the entrypoint, or `agent-xvfb.service` on the VM types, starts it at `:99`, 1920x1080), Mesa's software OpenGL (llvmpipe), x11-utils, mesa-utils, ImageMagick for screenshots | A virtual display: headed browsers and desktop apps (QGIS) run and can be screenshotted without a GPU. apt-only, so baked in. GPU types add GPU rendering (VirtualGL, Vulkan) on top in m3 |
-| `3d` | Blender (blender.org's build), COLMAP built for compute capability 12.0, ffmpeg, uv, and a uv project with PyTorch's CUDA build, gsplat, Open3D | Below |
+| `3d` | COLMAP from source (a builder stage, CUDA for 8.9 and 12.0, headless), Blender (blender.org's build), exiftool, uv, and `/opt/3d`: a locked uv environment (`uv.lock`, Python 3.14) with PyTorch's CUDA 13.0 build, gsplat compiled for 8.9 and 12.0, Open3D, OpenCV, kornia, laspy | Below |
 
 ## Types
 
@@ -86,7 +97,7 @@ images/toolsets/
 | `gis` | `ubuntu:24.04` | core, native, display, node, gis |
 | `linux-gpu` | `nvidia/cuda:13.0.x-devel-ubuntu24.04` | everything `linux` has (from `linux`'s own Dockerfile), then gpu |
 | `3d-gpu` | the same CUDA image | core, native, display, 3d, gpu |
-| `mac` | Cirrus macOS (Tart) | core (Brewfile only), then its own Brewfile: asccli, swiftformat, swiftlint, xcbeautify, xcodegen |
+| `mac` | Cirrus macOS (Tart) | core (Brewfile only), then its own Brewfile: asccli, ffmpeg, swiftformat, swiftlint, xcbeautify, xcodegen |
 
 Two patterns fall out of this:
 
@@ -101,15 +112,17 @@ Two patterns fall out of this:
 
 ### What each type has
 
-Built from the lists above; versions are in the README, newest stable at build time.
-"Base" means it comes with the type's base image, not from a toolset. `linux-gpu`
-and `3d-gpu` are planned (m3).
+Built from the lists above; versions are in [docs/versions.md](../docs/versions.md). The Cloud Run types (`BACKEND=run`
+in `infra/gcp`; `make cloud-targets`) build at their lock's versions
+([gcp.md](gcp.md#the-lock), "The lock"), which the lock watch moves; the VM images take the
+newest stable at build time.
+"Base" means it comes with the type's base image, not from a toolset.
 
 | | `linux` | `gis` | `android` | `mac` | `linux-gpu` | `3d-gpu` |
 | --- | --- | --- | --- | --- | --- | --- |
 | Base | `ubuntu:24.04` | `ubuntu:24.04` | Ubuntu 24.04 VM | Cirrus macOS with Xcode | CUDA 13 devel | CUDA 13 devel |
 | sudo in a session | no | no | yes | yes | no | no |
-| Session tools (gh, git, jq, ripgrep, tmux, age, sops, shellcheck, actionlint, nowline, triage) | yes | yes | yes | yes | yes | yes |
+| Session tools (gh, git, jq, ripgrep, tmux, age, sops, shellcheck, shfmt, actionlint, nowline, triage) | yes | yes | yes | yes | yes | yes |
 | Claude Code | yes | yes | yes | yes | yes | yes |
 | C toolchain, cmake, ninja, pkg-config | yes | yes | yes | clang and make from Xcode (base) | yes | yes |
 | Native headers (OpenSSL, zlib, libffi, SQLite, libpq, and more) | yes | yes | yes | Xcode's SDK (base) | yes | yes |
@@ -129,7 +142,7 @@ and `3d-gpu` are planned (m3).
 | Display | Xvfb, llvmpipe | Xvfb, llvmpipe | Xvfb, llvmpipe | the VM's (base) | Xvfb, then GPU rendering (m3) | Xvfb, then GPU rendering (m3) |
 | GIS: QGIS, GDAL, PDAL, rasterio, geopandas, DuckDB spatial, STAC | no | yes | no | no | no | no |
 | CUDA toolkit | no | no | no | no | base | base |
-| 3D: Blender, COLMAP, PyTorch, gsplat, Open3D, ffmpeg | no | no | no | no | no | yes |
+| 3D: Blender, COLMAP, PyTorch, gsplat, Open3D | no | no | no | no | no | yes |
 | Xcode, swiftformat, swiftlint, xcbeautify, xcodegen, asc | no | no | no | yes | no | no |
 
 A type without something can still get it: on `android` and `mac` with sudo or
@@ -237,9 +250,18 @@ Same lesson. PyTorch, Open3D and gsplat lag CPython releases (Open3D's wheels ha
 stopped a version or two behind), and gsplat compiles a CUDA extension against
 PyTorch. So the `3d` toolset is a uv project at `/opt/3d` with `requires-python`
 set to the newest version all three publish for, PyTorch from its CUDA index, and
-gsplat built with `TORCH_CUDA_ARCH_LIST=12.0` at image build so no session compiles
-it. COLMAP is built from source in a builder stage (`CMAKE_CUDA_ARCHITECTURES=120`)
-and only its install tree is copied in. Blender ships its own Python and its own
+gsplat compiled at image build so no session compiles it. COLMAP is built from source
+in a builder stage. Both builds read the GPU targets, `CUDAARCHS` and
+`TORCH_CUDA_ARCH_LIST`, from `base-gpu` (see Build wiring), which derives them from
+`CUDA_CAPABILITIES`, so neither names an architecture. COLMAP builds from the packages in `build-packages.txt`,
+which the lock resolves with the type's `packages.txt`, and only its install tree is
+copied in, with the Ubuntu packages its binary links: at the versions it was built
+against where the build list installed them, by name where the base image already
+had them (a later toolset may move those within the snapshot). A `-dev` package depends on its library at its own version, so locking or
+pinning the build list locks the libraries the image runs, and an Ubuntu fix to one
+moves the snapshot like any other package (r4.f10). 8.9 is the L4, kept for the day its quota
+comes through. The environment is locked in `images/toolsets/3d/uv.lock`, which
+the lock watch doesn't move: `uv lock --upgrade` there, in a pull request. Blender ships its own Python and its own
 Cycles kernels; take blender.org's Linux build, not Ubuntu's.
 
 ### `gis` stays CPU; capture and reconstruction go to `3d-gpu`
@@ -254,7 +276,7 @@ pipelines run:
   Python EXIF libraries miss vendor maker-notes.
 - OpenCV (headless) for imagery; kornia for the same on the GPU.
 - laspy with lazrs, for NumPy access to LAS, LAZ and COPC alongside PDAL.
-- ffmpeg, for frames from capture video.
+- ffmpeg, for frames from capture video (from the `gpu` toolset, with NVENC).
 - Spirula Studio, proposed: a Gaussian splat trainer whose Linux release is one
   Vulkan binary, so nothing has to be compiled for compute capability 12.0 (gsplat
   does). It needs the Vulkan loader, libOpenGL and an NVIDIA ICD manifest when the
@@ -266,9 +288,8 @@ Left out, superseded: fiona (pyogrio is geopandas' default), rtree (shapely 2's
 STRtree), entwine's EPT (COPC through untwine). Code that still imports them can
 `pixi add` them.
 
-The Spirula decision waits on the `linux-gpu` test in m3, which checks Vulkan on
-Cloud Run's GPUs (`vulkaninfo` on the RTX PRO 6000). If Vulkan runs there, Spirula
-Studio goes in `3d-gpu`'s toolset; if not, it needs the Compute Engine GPU path.
+Vulkan runs on Cloud Run's GPUs (the `linux-gpu` test, 2026-11-13), so Spirula
+Studio can go in `3d-gpu`'s toolset; it waits only on the license check.
 
 ### `gis` on QGIS 4 or QGIS 3
 
@@ -340,15 +361,27 @@ tooling as PyO3 extensions, or Rust splatting like Brush). If that becomes true,
   GPU types need it.
 - **Docker in a session** (Testcontainers, `docker build`) can't work on Cloud Run.
   Repos that need it go to a Compute Engine type, as gcp.md already says for the
-  GPU fallback. Worth saying in the cloud `CLAUDE.md`.
-- **Unconfirmed on Cloud Run's GPU driver mount:** whether it includes OptiX
-  (`libnvoptix`) for Blender and NVENC (`libnvidia-encode`) for ffmpeg. The
-  `3d-gpu` test falls back to CUDA and libx264 if not, and records which.
+  GPU fallback. The cloud `CLAUDE.md` now says it.
+- **Cloud Run's GPU driver mount has OptiX and NVENC:** the first `linux-gpu`
+  session test (2026-11-13) found `libnvoptix` and `libnvidia-encode` mounted,
+  with compute, EGL, GLX, Vulkan and NVDEC (`agent-gpu-libs`). ffmpeg's NVENC
+  encodes on it: the gpu smoke's `h264_nvenc` encode passed in Cloud Run
+  (execution `agent-linux-gpu-next-hn5j4`, 2026-11-13), and Blender's Cycles
+  renders with OptiX (the `3d-gpu` session test, 2026-11-14). OptiX's denoiser
+  doesn't run: it needs `/usr/share/nvidia/nvoptix.bin`, a driver data file the
+  mount lacks (rerun, 2026-11-15). OpenImageDenoise on the GPU does.
+- **CUDA's image hides the graphics libraries.** It sets
+  `NVIDIA_DRIVER_CAPABILITIES=compute,utility`, which leaves EGL, GLX, Vulkan,
+  NVENC and OptiX out of the driver mount. `base-gpu`'s `gpu` stage sets `all`, once
+  for every GPU type, so a new one can't forget it (r4.f14).
 
 ## Build wiring
 
 - **Cloud images:** `agent-base` is Ubuntu, the user and `core`; `base-gpu` is the
-  same Dockerfile on CUDA's devel image (`BASE_IMAGE`), the GPU types' parent.
+  same Dockerfile on CUDA's devel image (`BASE_IMAGE`), then its `gpu` stage, the
+  GPU types' parent. That stage sets the driver capabilities and the CUDA targets
+  (`CUDAARCHS`, `TORCH_CUDA_ARCH_LIST`) from `docker-bake.hcl`'s `CUDA_CAPABILITIES`,
+  which COLMAP's, gsplat's and the gpu probe's builds read.
   `linux-gpu` builds `linux`'s Dockerfile on `base-gpu`, then its own adds `gpu`, so
   it can't drift from `linux`. Each type's
   Dockerfile (bake target `<type>-tools`) adds one `RUN install-toolset.sh <name>`
@@ -358,8 +391,13 @@ tooling as PyO3 extensions, or Rust splatting like Brush). If that becomes true,
   can also carry binary checks (`check.txt`), a smoke test (`smoke.sh`),
   environment (`profile.sh`) and PATH entries (`path.txt`), which
   `install-toolset.sh` records: the smoke runs the image's own checks through
-  `agent-toolset-checks` (`images/toolsets/toolset-checks.sh`), and the cloud
-  profile puts toolset paths after `~/bin` and ahead of Homebrew. A binary check
+  `agent-toolset-checks` (`images/toolsets/toolset-checks.sh`), and both images'
+  profiles assemble the session's environment from the record through
+  `images/toolsets/toolset-profile.sh`: toolset paths after `~/bin` and ahead of
+  Homebrew, then each toolset's profile. What's only known once installed (where the
+  JDK is, the NDK's version) its `install.sh` writes to the record itself; a toolset
+  that needs another's environment at install reads that toolset's record
+  (`toolset_env`), never an image's profile. A binary check
   proves a tool is there and runs (its version), nothing more; a smoke test (from
   [gcp.md m4](gcp.md#m4---functional-smoke-and-versions-report)) proves the
   toolchain works: the least real work with its main tools, offline, in a fresh
@@ -379,7 +417,11 @@ tooling as PyO3 extensions, or Rust splatting like Brush). If that becomes true,
   `write-claude-md.sh` replaces the template's `<!-- toolsets -->` line with them.
   The cloud and Android templates hold only what's about the machine (sudo or not,
   storage, the emulator), so the list can't claim a tool that isn't there or miss
-  one that is.
+  one that is. A toolset has a fragment only for what `which` and `versions.md` can't
+  tell: a trap, a location or variable the model wouldn't guess, or a limit. A bare
+  "this tool is installed" is inventory, and `versions.md`'s (`core`, `go`, `rust`,
+  `jvm`, `native`, `proto` and `android-rust` have none; `write-claude-md.sh` skips a
+  toolset without one). See [runner-claude-md.md](runner-claude-md.md).
 
 ## Renames
 
@@ -410,7 +452,8 @@ Steps for [gcp.md](gcp.md) m2, ahead of `gis` and `android`:
 - s3 (done): add `native`; drop `android` from `linux` and move the SDK into the toolset's
   `install.sh`; move session tools to the `core` Brewfile on Linux and the Mac. On
   Linux, git and jq stay in apt: Homebrew's installer needs git, and the hooks call
-  jq before Homebrew is on PATH. The Mac gains actionlint and shellcheck from the
+  jq before Homebrew is on PATH (jq has since come from Homebrew too, first on PATH
+  for sessions: the core row). The Mac gains actionlint and shellcheck from the
   shared list. `browser` now carries Playwright's whole Chromium list: it had
   left out what `android` also installs, so dropping `android` from `linux` dropped
   libnss3 and seven others. Checked by a headless Chromium screenshot in the image.
@@ -450,7 +493,15 @@ Steps for [gcp.md](gcp.md) m2, ahead of `gis` and `android`:
   drops `python`, `proto`, `terraform` and `browser`. Checked by
   `android-image-smoke`, which now starts the display, takes a screenshot, and
   builds a Rust library (cargo-ndk) and a Go one (gomobile) for arm64 and x86_64.
+  Since r1.f27 and f28 the image's profile is the cloud one's assembly
+  (`toolset-profile.sh`), with nothing of its own: `JAVA_HOME` is the `jvm`
+  toolset's, the SDK's variables and paths the `android` toolset's, and the cargo
+  and go install bins the `rust` and `go` toolsets'. `android-image-smoke` runs
+  `agent-toolset-checks` (the binary checks and smoke tests, `android-go`'s and
+  `android-rust`'s NDK builds among them), as `agent-gce-smoke` does, beside its
+  own emulator checks and the `gomobile bind` build, which needs the network.
 
-`linux-gpu` and `3d-gpu` follow in m3 on the same structure, and both install
+`linux-gpu` and `3d-gpu` followed in m3 on the same structure, and both install
 `display` (it's in their lists above): the virtual display comes from s7, and m3
-adds GPU rendering on top of it (VirtualGL, Vulkan) where Cloud Run's driver allows.
+added GPU rendering on top of it (EGL, Vulkan, VirtualGL), which Cloud Run's driver
+mount supports.
