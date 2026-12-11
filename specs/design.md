@@ -144,7 +144,9 @@ In the guest:
    `~/.zprofile` (`brew shellenv`, then `~/bin`). It reads `~/.config/agent-runner/runner.env`. If it's
    missing, it exits and launchd waits for the file (`KeepAlive` / `PathState`).
 3. It execs `~/bin/agent-runner-<AGENT>`, which runs `brew upgrade --cask` for its
-   own CLI (`claude-code@latest`), makes sure the user has an iPhone simulator
+   own CLI (`claude-code@latest`), clears Gatekeeper's quarantine on it
+   (`agent-clear-quarantine`), grants it the privacy permissions (`agent-grant-tcc`,
+   §3), makes sure the user has an iPhone simulator
    (`agent-ensure-simulator`; devices are per user, and this is the first moment the
    GUI session exists), and then starts the runner.
 4. The runner exits (Claude exits after every session by default). With

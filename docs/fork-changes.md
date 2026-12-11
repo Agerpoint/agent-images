@@ -28,11 +28,13 @@ go stale. `images/shared/runners/claude.sh` now calls a new
 `images/macos/files/agent-grant-tcc.sh` (installed as `~/bin/agent-grant-tcc`) after
 the upgrade and before the runner starts, so tccd has no cached decision for the new
 binary. It writes both TCC databases and the replayd screen-capture approvals, and
-checks the rows took. Microphone is added (the Simulator asks for it), and DeviceHub
+checks the rows took. Microphone joins the granted services, for `claude` as well (the
+Simulator asks for it), and DeviceHub
 joins the Automation targets (Xcode 27.2 ships it in place of `Simulator.app`).
 
 `images/macos/scripts/grant-privacy.sh` shrinks to a caller of the same helper for the
-build-time clients (`/bin/zsh`, the Tart guest agent), and now fails the build if a new
+build-time clients (`/bin/zsh`, the Tart guest agent, and Microphone alone for the
+Simulator's `SimulatorTrampoline.xpc` by bundle id), and now fails the build if a new
 Cirrus base image turns SIP on, since the grants depend on SIP being off.
 
 The host runner never grants. It runs on someone's own Mac, so `scripts/host-runner-run.sh`

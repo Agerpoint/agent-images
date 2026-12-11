@@ -788,6 +788,22 @@ class TartRunnerOnceTests(RunnerOnceCase):
         self.assertIn("delete runner-1", self.calls("tart"))
         self.assert_released()
 
+    def sized_with(self, **env):
+        child = self.start(FAKE_SESSION_DONE="1", **env)
+        status, log = self.finish(child)
+        self.assertEqual(status, 0, log)
+        return [call for call in self.calls("tart") if call.startswith("set ")]
+
+    def test_the_vm_gets_the_default_display(self):
+        # Screen captures are 2x the display in points: 1920x1080 makes them
+        # 3840x2160, what the App Store preview job expects.
+        self.assertEqual(self.sized_with(),
+                         ["set runner-1 --cpu 4 --memory 12288 --display 1920x1080"])
+
+    def test_vm_display_sets_the_display(self):
+        self.assertEqual(self.sized_with(VM_DISPLAY="2560x1440"),
+                         ["set runner-1 --cpu 4 --memory 12288 --display 2560x1440"])
+
 
 class LxdRunnerOnceTests(RunnerOnceCase):
     linux = True
