@@ -6,9 +6,16 @@
 # types and project settings are baked in from infra/gcp.
 # Docker Hub's ubuntu through Google's mirror: Docker Hub rate-limits anonymous
 # pulls, and mirror.gcr.io caches the same images without that limit.
+# Why 24.04: images/cloud/docker-bake.hcl, beside the base target's BASE_IMAGE.
 FROM mirror.gcr.io/library/ubuntu:24.04
 
-RUN apt-get update \
+# apt-build.conf: a part of the archive that fails to download fails the build.
+# apt_update is install-toolset.sh's, which every cloud build's apt update goes
+# through: it runs again while the archive is out of sync.
+RUN --mount=type=bind,source=images/cloud/base/apt-build.conf,target=/tmp/apt-build.conf \
+	--mount=type=bind,source=images/toolsets/install-toolset.sh,target=/tmp/install-toolset.sh \
+	export APT_CONFIG=/tmp/apt-build.conf \
+	&& bash -c 'source /tmp/install-toolset.sh && apt_update' \
 	&& DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl jq procps \
 	&& rm -rf /var/lib/apt/lists/*
 
@@ -24,6 +31,8 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_VERSION" \
 
 # The repo's layout, so hooks/gcp/lib.sh finds infra/gcp the same way here.
 COPY --chmod=755 images/cloud/orchestrator/supervisor.sh /opt/agent-orchestrator/supervisor.sh
+COPY images/cloud/orchestrator/orchestrator-args.sh /opt/agent-orchestrator/orchestrator-args.sh
+COPY hooks/lib.sh /opt/agent-orchestrator/hooks/lib.sh
 COPY hooks/gcp/ /opt/agent-orchestrator/hooks/gcp/
 COPY infra/gcp/ /opt/agent-orchestrator/infra/gcp/
 

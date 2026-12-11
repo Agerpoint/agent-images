@@ -9,6 +9,10 @@
 #   build   — build host: builds the image (make build) and runs make ci
 #   linux   — Linux host: builds and runs the Linux runner image (make doctor
 #             on Linux)
+#   session — a cloud runner session (AGENT_TYPE set): what make cloud-lint
+#             and make cloud-test need
+#   session-android — session plus Packer, for make cloud-lint MODE=android
+#             (make doctor MODE=android in a session)
 #
 # The Makefile passes --var image_ref=$(IMAGE_REF).
 #
@@ -60,7 +64,7 @@ default:
         - command: sh -c '! xattr -p com.apple.quarantine "$(realpath "$(command -v claude)")" >/dev/null 2>&1'
           label: claude not quarantined (no Gatekeeper prompt at launch)
           severity: warn
-          hint: xattr -d com.apple.quarantine "$(realpath "$(command -v claude)")"
+          hint: images/shared/clear-quarantine.sh "$(realpath "$(command -v claude)")"
         - path: vms/runner.env
           hint: cp vms/example-claude.env vms/runner.env
         # Reading the value (-w, sent to /dev/null) is what the scripts do, and only
@@ -82,15 +86,18 @@ default:
           label: FileVault off (automatic login possible)
           contains: FileVault is Off
           severity: info
-          hint: "# either is fine; README \"Run\" covers the two restart options"
+          hint: "# either is fine; runbooks/mac-host.md \"After a host restart\" covers the two options"
 
 build:
   extends: [host]
   add:
     - group: Image build
       items:
+        # The floor is required_version in images/macos/plugins.pkr.hcl; it's
+        # repeated here so doctor catches an old Packer before make init does,
+        # and tests/unit/test_ci_tools.py keeps the two equal (r1.f16).
         - tool: packer
-          version: ">=1.16.1"
+          version: ">=1.16.2"
           hint: brew install hashicorp/tap/packer
         - command: packer plugins installed
           label: Packer Tart plugin
@@ -154,3 +161,30 @@ linux:
         label: lingering (the orchestrator starts at boot)
         contains: "yes"
         hint: make host-setup
+
+# Inside a cloud runner session the host checks don't apply; this checks what
+# the session gate, make pre-commit (cloud-lint and cloud-test there), needs, and
+# nothing more: a check the gate doesn't need fails every session and teaches
+# agents to ignore doctor (AGENTS.md). The linux image has all of it (shfmt from
+# images built after it joined the core Brewfile).
+session:
+  - group: "Session gate (make pre-commit: cloud-lint cloud-test)"
+    items:
+      - tool: shellcheck
+        hint: brew install shellcheck
+      - tool: shfmt
+        hint: brew install shfmt
+      - tool: go
+        hint: "brew install go   # make cloud-lint runs actionlint with go run"
+      - tool: python3
+        hint: brew install python
+
+# A session changing images/android/gce runs make pre-commit MODE=android, whose
+# cloud-lint checks the template with Packer; the linux image doesn't ship it.
+session-android:
+  extends: [session]
+  add:
+    - group: "Android template (make pre-commit MODE=android)"
+      items:
+        - tool: packer
+          hint: brew install hashicorp/tap/packer

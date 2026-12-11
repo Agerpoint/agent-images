@@ -2,11 +2,13 @@
 
 Status: **m1 (`linux`) done, 2026-11-05**: sessions run on Cloud Run, tested twice
 ([m1 results](#m1-results)). Written 2026-11-04; the foundation is applied
-(`lolay/infrastructure`, `stacks/gcp/agents`). **m2 done, 2026-11-06**: `gis`
+(`lolay/infrastructure`, `stacks/lolay/gcp/agents`). **m2 done, 2026-11-06**: `gis`
 ([m2 `gis` results](#m2-gis-results)) and `android`, a Compute Engine VM per
-session ([m2 `android` results](#m2-android-results)). m3, the GPU types, is under
-way ([handoffs/handoff-m3-gpu-types.md](handoffs/handoff-m3-gpu-types.md)): the
-`gpu` toolset and `linux-gpu` on an L4 are built, waiting for their first deploy.
+session ([m2 `android` results](#m2-android-results)). **m3 done, 2026-11-14**:
+`linux-gpu` and `3d-gpu` on the RTX PRO 6000 (Google granted 2 and denied the L4,
+2026-11-13), both deployed and passed their session tests
+([m3 `linux-gpu` results](#m3-linux-gpu-results), [m3 `3d-gpu` results](#m3-3d-gpu-results)):
+Cloud Run renders on the GPU, so the GPU types stay on Cloud Run.
 Recheck anything marked preview before building on it.
 
 The same model as the Mac and Linux runners, with Google running the hardware: Claude's
@@ -63,9 +65,9 @@ Each type is four things, declared in `infra/gcp/<type>.env`:
 | Type | Image | Backend and resources | Scratch disk | Standby |
 | --- | --- | --- | --- | --- |
 | `linux` | `agent-linux` (`agent-base` as is) | Cloud Run job, 4 vCPU, 16 GiB | 10 GiB | 0: a standby holds 4 vCPU and 16 GiB, about $270 a month; 1 later if cold starts hurt |
-| `linux-gpu` | `agent-linux-gpu` (`linux`'s toolsets on CUDA's devel image, then `gpu`) | Cloud Run job, RTX PRO 6000, 20 vCPU, 80 GiB (that GPU's minimum); an L4 (4 vCPU, 16 GiB) while m3 tests it | 10 GiB now, 100 GiB later | 0: a standby GPU bills the whole time |
-| `gis` | `agent-gis` (toolsets core, native, node, gis: GDAL, PDAL, QGIS from conda-forge) | Cloud Run job, 8 vCPU, 32 GiB (Cloud Run's most memory; gis is bound by memory, not CPU) | 10 GiB now, 100 GiB later | 0: a standby is about $550 a month |
-| `3d-gpu` | `agent-3d-gpu` (from `agent-base-gpu`: COLMAP built for Blackwell, Blender) | Cloud Run job, RTX PRO 6000 | 10 GiB now, 200 GiB (two volumes) later | 0 |
+| `linux-gpu` | `agent-linux-gpu` (`linux`'s toolsets on CUDA's devel image, then `gpu`) | Cloud Run job, RTX PRO 6000, 20 vCPU, 80 GiB (that GPU's minimum) | 100 GiB | 0: a standby GPU bills the whole time |
+| `gis` | `agent-gis` (toolsets core, native, node, gis: GDAL, PDAL, QGIS from conda-forge) | Cloud Run job, 8 vCPU, 32 GiB (Cloud Run's most memory; gis is bound by memory, not CPU) | 100 GiB | 0: a standby is about $550 a month |
+| `3d-gpu` | `agent-3d-gpu` (toolsets core, native, display, 3d, gpu on CUDA's devel image: COLMAP and gsplat built for the L4 and Blackwell, Blender, PyTorch) | Cloud Run job, RTX PRO 6000, 20 vCPU, 80 GiB | 100 GiB for now: one volume holds at most 100, and `job-spec.sh` mounts one; 200 as two volumes is the aim | 0 |
 | `android` | Compute Engine image | Compute Engine VM per session with nested virtualization ([below](#compute-engine-vm-per-session-android-and-the-gpu-fallback)); Cloud Run has no KVM | 100 GB boot disk | 0 |
 | `mac` | Not on GCP | agent-images' Macs (Tart), as today: Mac development, iOS included | The VM's disk | Per host |
 
@@ -101,8 +103,13 @@ Adding a type is:
    `agent-tools = "target:<type>-tools"` and `tags("<type>")`). `tests/unit/test_bake.py`
    fails until both exist, and checks that `changed-targets.sh` sees the same parents.
 4. The environment in claude.ai, and its key as secret `claude-env-<type>`.
+5. The type's first lock. The pull request's first `cloud-build` has no lock for it,
+   so it resolves one, uploads it as the artifact `versions-lock-<type>` and fails
+   that type. Run the `gh run download` command in the job summary, commit the file
+   unedited at `images/cloud/<type>/versions.lock`, and push ([The lock](#the-lock)).
 
-The pull request builds it with the other types; the push to `main` deploys it.
+The pull request then builds it with the other types, from that lock; the push to
+`main` deploys it.
 
 **Standbys can be zero; orchestrators can't.** `--min-idle 0` (the default) keeps no
 runner waiting: a runner starts only when a session queues, and the session waits for
@@ -162,7 +169,9 @@ Region: `us-central1`, the one with both L4 and RTX PRO 6000 on Cloud Run.
 
 Each type's tools are a list of toolsets ([image-toolsets.md](image-toolsets.md)),
 so no type inherits another's. The GPU types' parent, `base-gpu` (m3), is
-`agent-base`'s Dockerfile on CUDA's devel image rather than runtime.
+`agent-base`'s Dockerfile on CUDA's devel image rather than runtime, ending in its
+`gpu` stage: what every GPU image needs, set once there (the driver capabilities,
+and the GPUs CUDA builds target).
 
 We manage them, in this repo, next to the macOS and Linux images, and they share
 `images/shared` so sessions behave the same everywhere.
@@ -171,8 +180,10 @@ We manage them, in this repo, next to the macOS and Linux images, and they share
 images/cloud/
   base/Dockerfile      ubuntu:24.04 through mirror.gcr.io, the runner user, and the
                        core toolset; a build parent only. Bake target base-gpu is
-                       the same on CUDA 13.0 devel (BASE_IMAGE), for the -gpu types,
-                       which add the gpu toolset (VirtualGL, Vulkan, EGL) last
+                       the same on CUDA 13.0 devel (BASE_IMAGE) plus its gpu stage
+                       (NVIDIA_DRIVER_CAPABILITIES, CUDAARCHS, TORCH_CUDA_ARCH_LIST),
+                       for the -gpu types, which add the gpu toolset (VirtualGL,
+                       Vulkan, EGL) last
   <type>/Dockerfile    FROM agent-base, agent-base-gpu or another type's tools
                        (linux-gpu is FROM agent-linux, which bake builds on
                        base-gpu), adds the type's toolsets, one layer each (bake
@@ -204,19 +215,29 @@ Choices, carried over from [design.md](design.md):
   `/usr/local/nvidia/lib64`, so `agent-base-gpu` uses a CUDA 13.0 userland. Newer CUDA
   needs NVIDIA's forward-compatibility package. Anything compiled (COLMAP, PyTorch
   extensions) must target compute capability 12.0 or carry PTX, or it fails on
-  Blackwell.
+  Blackwell. The images build for every GPU in `docker-bake.hcl`'s
+  `CUDA_CAPABILITIES` (the L4's 8.9 and Blackwell's 12.0, with PTX for the newest),
+  which `base-gpu` sets as `CUDAARCHS` and `TORCH_CUDA_ARCH_LIST`, and each toolset's
+  `check.txt` checks every CUDA binary for each.
+- **Every image stays on Ubuntu 24.04** (Owner, 2026-11-20, r1.f18), an exception to
+  tracking latest (`ubuntu:latest` is 26.04): CUDA 13.0 has no `ubuntu26.04` image,
+  and `linux-gpu` builds from `linux`'s Dockerfile, so all of them (with the
+  orchestrator and the `android` images) move to 26.04 together when one ships. The
+  reason is written once, beside `docker-bake.hcl`'s base `BASE_IMAGE`; the other
+  places that name 24.04 point there.
 - **Docker Hub images come through Google's mirror** (`mirror.gcr.io/library/ubuntu`,
   `mirror.gcr.io/nvidia/cuda`): Docker Hub rate-limits anonymous pulls, which CI and
   local builds hit. The mirror is a pull-through cache of Docker Hub, so a digest is
   the same on both; a tag can trail Docker Hub's for a while after it moves.
 - **No secrets in images or sessions** ([secrets.md](secrets.md)). The runner's
   service account gets logging and the two buckets (below) only.
-- **Claude upgrades itself at start, on the weekly types for good.** A `nightly`
-  type ([Rebuild cadence](#rebuild-cadence)) is at most a day behind today, and
-  within the hour once m5's watch rebuilds it on a release; m5 then turns its
-  self-update off. A `weekly` type can be a week behind, so it keeps
+- **Claude upgrades itself at start on every type today.** Every type is `weekly`
+  ([Rebuild cadence](#rebuild-cadence)) and can be a week behind, so it keeps
   `CLAUDE_UPGRADE=true` (the shared default): about 6 s per start, against a rebuild
-  that costs up to 45 minutes. The image still installs Claude in its own last layer.
+  that costs up to 45 minutes. A `nightly` type, if one is ever added, runs the Claude
+  its lock baked in instead (`CLAUDE_UPGRADE=false`), so it needs the hourly watch
+  back too ([Watch](#watch-weekly-for-all)), or its Claude is up to a week behind with
+  no way to update. The image still installs Claude in its own last layer.
 
 Layer order, slowest-moving first, so a rebuild only redoes what changed:
 
@@ -252,14 +273,19 @@ updates jobs. Enforced in three places, so one mistake doesn't open it up:
   numeric id with `ref` `refs/heads/main` and that environment, so a token from any
   other branch, pull request or fork can't get GCP credentials at all.
 - Pull requests that touch the images run a check with no push and no GCP
-  credentials. It builds every type `changed-targets.sh --all` lists (`make
-  cloud-targets`) and the orchestrator, so a new env file's image is built before
-  it reaches `main`. Each runner type is also loaded and run through `make
+  credentials. It builds the targets the pull request touches: what a push of it
+  would deploy (`changed-targets.sh` from the merge base, so a type's env file alone
+  builds no runner image, only the orchestrator that bakes `infra/gcp` in, except a new
+  type's, which is built before it reaches `main`),
+  or every target (`make cloud-targets`) when it changes the build's own machinery
+  (`scripts/cloud/pr-check.sh targets`). With nothing to build, `gate` passes on
+  `check` alone. Each runner type is also loaded and run through `make
   cloud-smoke` (the binary checks and smoke tests, `smoke pr`, as in m4), and its
   versions report goes to the run's summary and an artifact. The check runs on
   every pull request, and its `gate` job is what `main`'s ruleset requires: it
   passes when nothing the check covers changed, or when the lint, the tests and
-  every image's build and smoke passed.
+  every image's build and smoke passed. Which paths the check covers and the
+  verdict are `scripts/cloud/pr-check.sh` (`relevant`, `targets`, `gate`), where they're tested.
 
 ### What a push to `main` deploys
 
@@ -272,11 +298,11 @@ matrix. A failed deploy makes the next one redeploy more, never less:
 
 | Path changed | Redeploys |
 | --- | --- |
-| `images/shared/**`, `images/toolsets/install-toolset.sh`, `images/toolsets/write-claude-md.sh`, `images/toolsets/toolset-checks.sh`, `images/toolsets/write-versions.sh`, `images/toolsets/skills/**`, `images/cloud/base/**`, `images/cloud/runner/**`, `images/cloud/entrypoint.sh`, `images/cloud/docker-bake.hcl`, `.dockerignore` | Every runner type |
+| `images/shared/**`, `images/toolsets/install-toolset.sh`, `images/toolsets/write-claude-md.sh`, `images/toolsets/toolset-checks.sh`, `images/toolsets/write-versions.sh`, `images/toolsets/skills/**`, `images/cloud/base/**`, `images/cloud/runner/**`, `images/cloud/entrypoint.sh`, `images/cloud/docker-bake.hcl`, `.dockerignore`, and `scripts/cloud/lock.sh` and `scripts/cloud/lib.sh` (the build's arguments are `lock.sh bake-args`, which reads a type's toolsets with lib.sh) | Every runner type |
 | `images/toolsets/<toolset>/**` | The types whose Dockerfiles (or build parents') install that toolset |
 | `images/cloud/<type>/**`, including its `versions.lock` | That type |
-| `hooks/gcp/**`, `images/cloud/orchestrator/**` | The orchestrator host (new image, then the host restarts its container) |
-| `infra/gcp/<type>.env` (CPU, memory, GPU, timeout, `--min-idle`, `REBUILD`, `DEPLOY`) | That type's job and orchestrator settings, no image build. `DEPLOY=false` builds and pushes the image but writes no job, runs no smoke and starts no orchestrator: a type waiting for its quota. It is for Cloud Run types only: deploy.sh's vm commands and the supervisor refuse it for `BACKEND=compute` |
+| `hooks/gcp/**`, `hooks/lib.sh`, `images/cloud/orchestrator/**`, `images/cloud/docker-bake.hcl` and `.dockerignore` (which also rebuild every runner type, above), and the two files its build reads from elsewhere (`images/cloud/base/apt-build.conf`, `images/toolsets/install-toolset.sh`) | The orchestrator host (new image, then the host restarts its container) |
+| `infra/gcp/<type>.env` (CPU, memory, GPU, timeout, `--min-idle`, `REBUILD`, `DEPLOY`) | That type's job and orchestrator settings, no image build, unless the type had no job at the diff's base: its env file is new there, or this change removed `DEPLOY=false`. Then there's no live image for the job to reuse, so the type builds, and its first deploy takes one push. plan reads that from the base commit, not from Cloud Run (it has no GCP token). `DEPLOY=false` builds and pushes the image but writes no job, runs no smoke and starts no orchestrator: a type waiting for its quota. It is for Cloud Run types only: deploy.sh's vm commands and the supervisor refuse it for `BACKEND=compute` |
 | `scripts/cloud/job-spec.sh` | Every type's job, no image build |
 | `images/android/**` (the LXD image's scripts and files, and `gce/`), the toolsets in `images/android/toolsets.txt`, `images/shared/**`, the four toolset scripts and `images/toolsets/skills/**` | The `android` Compute Engine image: Packer build, smoke VM, then family `agent-android` ([below](#compute-engine-vm-per-session-android-and-the-gpu-fallback)) |
 | `infra/gcp/android.env` | The orchestrator only: the hook reads it at each spawn, from the orchestrator image |
@@ -284,7 +310,7 @@ matrix. A failed deploy makes the next one redeploy more, never less:
 
 The `FROM` chain comes from the Dockerfiles themselves, so adding a type doesn't mean
 editing the map. `agent-base-gpu` has no directory (it's bake target `base-gpu`,
-`base`'s Dockerfile on CUDA), so the chain reads it as `base`; `test_bake.py` checks
+`base`'s Dockerfile on CUDA, to its `gpu` stage), so the chain reads it as `base`; `test_bake.py` checks
 the chain against the bake file's. `infra/gcp/project.env` changes everything. When the diff can't be
 computed (no earlier successful deploy, or its commit is gone after a force push), it
 deploys everything. A manual dispatch takes a list of targets, or `all`.
@@ -294,8 +320,11 @@ deploys everything. A manual dispatch takes a list of targets, or `all`.
 Each Cloud Run type has a lock in git, `images/cloud/<type>/versions.lock`: every
 dependency resolved to an exact version. It's the record of what the live image was
 built from, and the check compares upstream against it, so nothing ever reads the
-image. `scripts/cloud/lock.sh` is its one reader and writer: `resolve <type>`
-(Linux, with Docker and Homebrew), `bake-args`, `diff`, `summary` and `pins`. A lock is
+image. One thing has its own lock: `3d-gpu`'s Python environment, `/opt/3d`, is
+`images/toolsets/3d/uv.lock`, which the watch doesn't move (`uv lock --upgrade` in a
+pull request; image-toolsets.md). `scripts/cloud/lock.sh` is its one reader and writer: `resolve <type>`
+(Linux, with Docker and Homebrew), `bake-args`, `diff`, `summary`, `pins`, `releases`, `path` and `write` (the
+watch's candidate and `make cloud-lock WRITE=1` write a lock only through it). A lock is
 `<kind> <name> <value>` lines, sorted, under a header:
 
 ```text
@@ -310,32 +339,189 @@ terraform - 1.17.1
 ```
 
 `apt-floating` marks a package from a source with no snapshot (NVIDIA's CUDA
-repo; none today), and `pinned <what> <issue URL>` a pin
-([below](#pinning-a-dependency)).
+repo; none today), `apt-pin-snapshot <package> <version>@<id>` a pin that names
+the snapshot its version comes from (a record, since the build reads the pin from
+its list; its own line, since a version the base image already has gets no `apt`
+line), and `pinned <what> <issue URL>` a pin
+([below](#pinning-a-dependency)); an apt pin is `pinned apt/<package> <issue URL>`,
+the URL its list line's `# pinned:` note names (`-` if it names none; the spelling is
+[below](#pinning-a-dependency)).
 
 | Dependency | Locked as | Constraint, where it's declared | Resolved by (from upstream only) |
 | --- | --- | --- | --- |
 | Base image | Digest | `BASE_IMAGE` per base target in `docker-bake.hcl` (a tag; `@sha256` pins it) | `docker buildx imagetools inspect`: the index digest, no pull (a bare registry `HEAD` on mirror.gcr.io needs a token) |
-| apt packages, dependencies included | An Ubuntu snapshot id, plus the full resolved list | `images/cloud/base/packages.txt` and each toolset's `packages.txt` (`name=version` pins one) | `apt-get install --simulate` of that list in a stock container at the locked base digest, against today's archive. A resolved set unlike the lock's (or a new base) moves the snapshot to now |
-| Homebrew, dependencies and `lolay/tap` included | Each formula with its version and revision | The type's Brewfiles | `brew bundle list`, `brew deps --union` (no build-only dependencies) and `brew info --json=v2` on the runner's own Homebrew, after tapping and trusting the Brewfiles' taps. Matches the image's `brew list` exactly |
+| apt packages, dependencies included | An Ubuntu snapshot id, plus the full resolved list | `images/cloud/base/packages.txt`, each toolset's `packages.txt`, and its `build-packages.txt` if it has a builder stage (`name=version` pins one; `snapshot=<id>` in its `# pinned:` comment takes that version from that snapshot) | `images/cloud/base/apt-prepare.sh --simulate` in a stock container at the locked base digest: the build's own apt bootstrap against today's archive, each pin's own snapshot added as an extra source (`images/cloud/base/apt-pins.sh`), then `apt-get install --simulate` of that list, read with the build's own list reader (`install-toolset.sh`'s `apt_list`), with the build's install options. A resolved set unlike the lock's (or a new base) moves the snapshot to now |
+| Homebrew, dependencies and `lolay/tap` included | Each formula with its version and revision | The type's Brewfiles | `brew bundle list`, `brew deps --union` (no build-only dependencies) and `brew info --json=v2` on the runner's own Homebrew, after tapping and trusting the Brewfiles' taps, with the build's own readers of a Brewfile (`install-toolset.sh`'s `trust_taps` and `brewfile_formulae`). Matches the image's `brew list` exactly |
 | Claude Code | Version | `CLAUDE_VERSION` in `docker-bake.hcl` (`latest`, `stable`, or a version) | `https://downloads.claude.ai/claude-code-releases/<channel>` |
 | Rust toolchain | Version | `RUST_TOOLCHAIN` in `images/toolsets/rust/install.sh` (`stable`, a minor line, or a version) | rustup's channel manifest |
-| Terraform | Version | `TERRAFORM_VERSION` in `images/toolsets/terraform/install.sh` (`latest`, `~> x.y`, or a version) | HashiCorp's release index, newest stable on that line |
-| tflint, VirtualGL | Release tag | `TFLINT_VERSION`, `VIRTUALGL_VERSION` in their toolsets' `install.sh` | The tag GitHub redirects `/releases/latest` to |
+| Terraform | Version | `TERRAFORM_VERSION` in `images/toolsets/terraform/install.sh` (`latest`, `~> x.y`, `~> x.y.z`, or a version) | HashiCorp's release index: the newest stable release the constraint allows, read as HashiCorp and tenv read it (`~> 1.14` is >= 1.14, < 2.0; `~> 1.14.0` is >= 1.14.0, < 1.15.0, the 1.14 line) |
+| tflint, VirtualGL, COLMAP | Release tag | `TFLINT_VERSION`, `VIRTUALGL_VERSION` in their toolsets' `install.sh`; `COLMAP_VERSION` in `images/toolsets/3d/build-colmap.sh`; each beside its `*_RELEASES`, the GitHub releases URL | The tag GitHub redirects `/releases/latest` to, read by `github_latest` in `images/toolsets/install-toolset.sh`, which a `latest` build reads it with too |
+| Blender | Release version | `BLENDER_VERSION` in `images/toolsets/3d/install.sh`, beside `BLENDER_RELEASES=blender.sh` | The newest `blender-x.y.z-linux-x64.tar.xz` in the newest series on download.blender.org's release index, read by `images/toolsets/3d/blender.sh latest` (below) |
+
+A release tool is declared once, in the toolset script that reads it:
+`${NAME_VERSION:-latest}` and beside it `NAME_RELEASES=<source>`, a GitHub releases
+URL or a script beside it whose `latest` prints the newest release. The script's
+own downloads use the same source, and `lock.sh`'s `release_tools` reads both from
+the type's toolsets, so adding one is that edit; the lock line is `release <name>`,
+NAME in lower case. A `${NAME_VERSION:-...}` with no `NAME_RELEASES` beside it fails
+the resolve (Terraform's, which the lock resolves itself, aside), and a unit test
+runs `lock.sh releases` for every Cloud Run type and checks each locked `release`
+line against it, so deleting a declaration fails its pull request instead of
+unlocking the tool at the next watch. In a toolset script, `${*_VERSION:-...}` is
+reserved for locked tools: a setting of another kind (an interpreter's version,
+say) takes another name.
 
 The build consumes the lock (`scripts/cloud/bake.sh` locally and on pull requests,
 the deploy's bake from `lock.sh bake-args`): `BASE_IMAGE` at the locked digest,
 `APT::Snapshot` at the locked snapshot for every apt install, `CLAUDE_VERSION`,
-`RUST_TOOLCHAIN`, `TERRAFORM_VERSION`, `TFLINT_VERSION` and `VIRTUALGL_VERSION`
-from the lock, each `ARG` declared just before its own layer. A type with no lock
-doesn't build. apt's snapshot makes the apt layer reproducible, old versions
+`RUST_TOOLCHAIN`, `TERRAFORM_VERSION`, `TFLINT_VERSION`, `VIRTUALGL_VERSION`,
+`COLMAP_VERSION` and `BLENDER_VERSION` from the lock, each `ARG` declared just before its own layer, and `APT_PINS`
+for the pins that name a snapshot (below). A type with no lock
+doesn't build.
+
+A new type's first lock comes from its own pull request (r4.f11, option C; owner,
+2026-11-15). The watch resolves only types on `main`, and a session has no Docker,
+so `cloud-build.yml` does it: on a type with no lock, `scripts/cloud/new-lock.sh`
+runs `lock.sh resolve <type>`, the job uploads the result as the artifact
+`versions-lock-<type>`, writes the `gh run download` command that fetches it into
+`images/cloud/<type>/` in the job summary, and fails that type. The author commits
+the file as it came, and the rerun builds from it. Nothing writes the branch for
+them, and a type that has a lock is never resolved there: moving a lock stays the
+watch's. So `lock.sh resolve` writes every lock, the first one included; no lock is
+written or seeded by hand. The one other writer is `make cloud-lock WRITE=1` (through
+`lock.sh write`, as the watch writes its candidate), for a
+local `make cloud-build` against a candidate lock (a release pin only takes effect
+through the lock, since `bake-args` overrides it with the lock's value): that file
+is never committed. apt's snapshot makes the apt layer reproducible, old versions
 included, which plain `pkg=version` can't promise because Ubuntu's update pockets
-keep only the newest. One install isn't held: snapshot.ubuntu.com is HTTPS only and
-the stock `ubuntu:24.04` image has no CA certificates, so the base first installs
-`ca-certificates` (and, on plain Ubuntu, its `openssl`) from today's archive, then
-sets the snapshot. The runner stage drops the setting, so a session's own apt
-reads today's archive. The VM images (android) take each `install.sh`'s default
+keep only the newest. snapshot.ubuntu.com is HTTPS only and the stock `ubuntu:24.04`
+image has no CA certificates, so the base first downloads today's `ca-certificates`
+package (plain HTTP, its hash checked against the signed index) and unpacks its
+certificates to a temporary directory for apt's https to read
+(`Acquire::https::CAInfo`), then sets the snapshot. It installs nothing from today's
+archive: it used to install `ca-certificates`, whose `openssl` brought
+`libssl3t64` at today's version, and once Ubuntu shipped a newer one than the
+snapshot's, the snapshot's `libssl-dev` (which needs its own `libssl3t64` exactly)
+couldn't install. `ca-certificates` itself comes from the snapshot with the base's
+packages, and the bootstrap's certificates go when that install ends. The runner
+stage drops the snapshot setting, so a session's own apt reads today's archive.
+
+That bootstrap is one script, `images/cloud/base/apt-prepare.sh`, which the base
+layer runs and the resolve simulates (r5.f13, option a; owner, issue #138), so the
+lock resolves what the build installs: the build's apt settings
+(`apt-build.conf`), `apt_update`, the bootstrap certificates, the snapshot (the
+build only), the pins (`apt-pins.sh install`), `apt_update`, then the install, whose
+packages must include `ca-certificates`. The resolve runs it with `--simulate` in a
+stock container, bootstrap included, with or without pins; since the bootstrap
+installs nothing, the simulation starts from the stock image's package state, as
+the build's install does. Every install takes `apt_install_options` from
+`images/toolsets/install-toolset.sh` (`-y --no-install-recommends
+--allow-downgrades`), the options every toolset layer's install takes too, the
+simulation's included: with `-y`, apt refuses a downgrade that
+`--allow-downgrades` doesn't allow, so the resolve accepts a downgrading pin exactly
+when the build does. The base Dockerfile and `resolve_apt` mount the script and the
+files it reads beside it (`apt-build.conf`, `apt-pins.sh`, `install-toolset.sh`) in
+`/tmp`, and a unit test fails if either, or any other type's Dockerfile or cloud
+script, writes a step of it itself.
+
+A pin that names its own snapshot reaches the build as `APT_PINS`,
+`name=version@id` each, which `lock.sh bake-args` reads from the type's package
+lists, not the lock, the way `install_apt` takes a pin's version: a pin needs no
+resolving, and a pull request that adds one builds with it before the watch
+re-locks `main`. The lock's `apt-pin-snapshot` lines record it for `diff`,
+`summary` and `pins`. `images/cloud/base/apt-pins.sh` adds each
+snapshot as an extra source (`https://snapshot.ubuntu.com/ubuntu/<id>/`, with
+`Snapshot: no` so the type's `APT::Snapshot` doesn't move it too) and a
+`/etc/apt/preferences.d` entry per pinned package (`Pin: version`, priority 1001),
+in the base layer before its snapshot update, so every toolset layer and builder
+stage installs that version. Nothing else is pinned: the source is the pin
+snapshot's whole index, but a snapshot no newer than the type's holds no newer
+version of any other package, so they still come from the type's snapshot. That
+ordering is enforced: the resolve keeps the old type snapshot only if no pin's is
+newer, and `apt-pins.sh` refuses a pin snapshot newer than the build's
+`APT_SNAPSHOT`. In the pull request that adds a pin, that's the type's current
+lock, so name a snapshot no newer than its `apt-snapshot` line (a pin back to a
+replaced version always is). The same pin on a package in two lists (`curl`, in the base's and
+core's) counts once; two pins that differ fail the build.
+Priority 1001 and `--allow-downgrades` on every package list's install let a pin
+sit below what's installed (a package in the stock image, or one an earlier layer
+installed). The runner stage removes both files with the other apt settings.
+The resolve adds the same source in its container, through the same
+`apt-prepare.sh` (above). The VM images (android) take each `install.sh`'s default
 and have no lock (m5, D2).
+
+Every `apt-get update` in a cloud build, and `lock.sh`'s resolve, runs with
+`images/cloud/base/apt-build.conf`: `APT::Update::Error-Mode "any"`
+(`--error-on=any`), so a part of the archive that fails to download fails the
+update. apt's default only warns and carries on without it. A build missing
+`noble-security` would install unpatched packages and pass its smoke, and a
+resolve missing `noble-updates` would lock release versions. The base layer
+installs the file for itself and the toolset layers (`apt-prepare.sh`, which
+installs it in the resolve's container too), the runner stage drops it with the
+snapshot, and the orchestrator build passes it in `APT_CONFIG`. apt already
+retries each download three times with backoff, and an outage longer than that is
+the workflows' to ride out (a lock pull request's failed build is retried by the
+next watch run, a failed deploy is covered by the next push or scheduled build). Found on 2026-11-11, when
+snapshot.ubuntu.com was unreachable and builds failed with "Unable to locate
+package sudo" rather than the fetch error.
+
+One failure is retried, and only that one: a repository whose index is out of
+sync. NVIDIA's CUDA repo sits behind a CDN whose nodes served two versions of
+`Packages.gz` for about an hour on 2026-11-18, and `linux-gpu` and `3d-gpu` failed
+several times on #142, each time at a different step (the base's apt layer,
+`install-toolset.sh jvm`, `build-colmap.sh`'s `install_apt`), with `E: Failed to
+fetch .../Packages.gz  File has unexpected size (2088182 != 2089045). Mirror sync in
+progress?` and `apt-get update` exiting 100. The same commit passed once it
+settled. apt's own `Acquire::Retries` doesn't help: the node keeps serving the
+stale file to the request, so the update has to run again. `apt_update` in
+`images/toolsets/install-toolset.sh` is the only `apt-get update` of the cloud
+builds (a unit test fails if another script or Dockerfile runs one): the base's
+bootstrap (`apt-prepare.sh`, so the lock's resolve too), every toolset's and
+builder stage's `install_apt_packages`, and the orchestrator's build, which
+mounts the file to source it. It runs the update again when every error line of the
+attempt is `Mirror sync in progress`, `File has unexpected size` or `Hash Sum
+mismatch` (apt's closing "Some index files failed to download" aside): four
+attempts in all, 15, 45 and 90 seconds apart, each failure logged with apt's error.
+A failure that will be retried prints its stderr on stdout, so a build that fails on any
+stderr (the Android image's provisioner) stays green once the retry works; the last
+attempt's keeps stderr. Any other error fails at once, alone or beside a sync error,
+so a real outage isn't hidden, and the last
+attempt's failure fails the build with apt's exit status, as an update always did.
+The base needs no extra mount for it: `apt-prepare.sh` sources
+`install-toolset.sh`, which the base layer mounts already.
+
+The resolve's one registry read, the base tag's digest, does retry, but only on
+a 429: mirror.gcr.io answers one when Google's quota on its reads from Docker
+Hub runs out, a limit that clears in minutes, unlike an outage. `lock.sh` waits
+30, 60, 120, 180 and 240 seconds between attempts (`LOCK_REGISTRY_WAITS`), the
+way its curl calls already retry with `--retry 3`; any other failure, or a 429
+after the last wait, fails the resolve at once with the registry's error. Found on
+2026-11-12 (lock-watch run 43141207783), when the 429 failed the watch with a bare
+exit 4 from `jq`. The waits were 30, 60 and 120 seconds until 2026-11-16, when the
+quota outlasted all three twice in 13 minutes (runs 43792252860 for `linux` and
+43793578932 for `gis`) while a read in between cleared after 30 seconds: they now
+add up to about ten minutes. Every type in a run can wait them out, one after
+another, within the `resolve` job's 60-minute timeout, which a test checks.
+
+Blender's files have one reader, `images/toolsets/3d/blender.sh`, which the
+resolve and the 3d toolset's install both call: the index, the series page, the
+tarball and its SHA-256 file. download.blender.org answers 403 to GitHub's hosted
+runners now and then, and curl's `--retry` doesn't retry a 403, so each file is
+fetched with `--retry 3 --retry-all-errors` from download.blender.org first, then
+from two of Blender's official mirrors (OCF Berkeley, NLUUG) in order. Every file
+logs which source served it. A mirror only ever stands in for the same path. The
+install checks the tarball against the release's SHA-256 file, which catches a
+corrupt download, not a modified one: when blender.org refuses, both files can come
+from the same mirror, a risk the Owner accepted (#138, r5.f1). The index `latest`
+reads may not come from a mirror (r5.f2): a mirror that hasn't synced lists an
+older Blender, and the lock watch would propose that as the newest, a downgrade
+that auto-merges and is undone by the next run that reaches the primary. `latest`
+reads download.blender.org alone, and when it refuses, the resolve fails, which
+skips only that type (#114). Found on
+2026-11-15: a cloud-build of #110 got the 403 on the 5.3.0 tarball, and lock-watch
+run 43715897836 got a 403 while resolving `3d-gpu` (its log has only curl's bare
+"(22) ... 403", so the URL isn't certain; `lock.sh` now names the URL of any
+fetch that fails).
 
 Homebrew is the exception, and stays that way (owner, 2026-11-06): it only installs
 current versions, so its lock entries are a record and a change trigger, never a pin.
@@ -357,27 +543,63 @@ Homebrew installer (`HEAD`) and `gis`'s conda-forge solve (pixi, with no
 The watch never touches GCP, so there's no egress. The stock Ubuntu image it starts
 is about 30 MB, from a public registry.
 
-### Watch: hourly for `nightly` types, weekly for all
+### Watch: weekly for all
 
-`.github/workflows/lock-watch.yml`. Two schedules, both with `timezone:
-America/Los_Angeles` (schedules take a time zone since March 2026): `17 8-22 * * *`
-resolves the `nightly` types (`linux` today), and `47 4 * * 0`, 50 minutes before
-the weekly rebuild, resolves every type, so a `weekly` type's lock moves once a week.
-A dispatch takes `all`, `nightly` or `weekly`. One run at a time, queued. It never
+`.github/workflows/lock-watch.yml`. One schedule, with `timezone:
+America/Los_Angeles` (schedules take a time zone since March 2026): `47 4 * * 0`, 50
+minutes before the weekly rebuild, resolves every type, so a type's lock moves once a
+week. There was an hourly run for the `nightly` types (linux was the only one); from
+2026-11-19 to 2026-12-03 it opened 36 lock pull requests, each a full `cloud-build` of
+every type and a linux deploy, nearly all from apt snapshot moves that rebuild every
+layer, so linux moved to `weekly` and the hourly cron was retired (Owner, 2026-12-03).
+A dispatch takes `all`, `nightly` or `weekly`; the `nightly` class stays valid, so a
+type that sets `REBUILD=nightly` in its env file is resolved by a dispatch of it, but
+its own hourly cron (and a branch in the workflow's class step) would have to come back
+to resolve it on a schedule. One run at a time, queued. It never
 deploys; it only proposes a pull request:
 
 1. `resolve` (read-only `GITHUB_TOKEN`, no secrets) resolves each type in the class
-   with `lock.sh resolve` into a candidate tree that starts as `main`'s locks.
+   on its own (`lock-watch.sh resolve`, one `lock.sh resolve` per type, written
+   with `lock.sh write`) into a candidate tree. It then fetches `main` again, fills
+   in `main`'s lock as it is now for each type the candidate lacks (`lock-watch.sh
+   seed`), and compares with that rather than the checkout: a lock pull request
+   that merged while the types resolved would otherwise be proposed again. Before
+   the fill, a resolved type whose lock `main` changed since the checkout (a
+   rollback pin, or a lock pull request moving the apt snapshot, merged mid-resolve)
+   loses its candidate (`lock-watch.sh stale`): it was resolved against the old
+   lock, and proposing it would revert `main`'s, so it takes `main`'s and the next
+   run resolves it afresh. A type
+   whose resolve fails keeps
+   `main`'s lock in the candidate and the loop carries on, so one type's upstream
+   can't hold back the others' locks: on 2026-11-15 (run 43715897836) a 403 while
+   resolving `3d-gpu`, the first type, failed the whole job, and `gis`, `linux-gpu`
+   and `3d-gpu` all went without a lock for the week. The run still goes red: a
+   job of its own, `unresolved` (no permissions), runs after `propose` and fails
+   naming the types that didn't resolve, so the types that did are proposed and
+   the broken one is visible.
 2. If a lock pull request is open, the locks its branch changed for types this run
-   didn't resolve are carried into the candidate (`lock-watch.sh carry`), so the
-   hourly run never drops the weekly run's `gis` candidate.
+   didn't resolve, whether outside its class or failed, are carried into the
+   candidate (`lock-watch.sh carry`, reading `resolve`'s results), so a dispatch of one
+   class never drops another's candidate, and a failed resolve never
+   drops or closes the candidate it already has open. A lock `main` changed
+   since the branch left it (a constraint change re-locked, or a rollback) is
+   dropped, not carried, since the branch's copy is older than `main`'s and would
+   revert it; that type's next resolve proposes afresh.
 3. Nothing moved: done, green, nothing pushed (an open lock pull request is closed,
-   since `main` already matches upstream). The open pull request already proposes
-   exactly this on `main`'s head (`lock-watch.sh proposed`): done too, so a red
-   candidate isn't rebuilt every hour.
+   since the candidate matches `main`: upstream hasn't moved, or step 2 dropped the
+   only lock the pull request held). The open pull request already proposes
+   exactly this on `main`'s head (`lock-watch.sh proposed`): nothing is pushed, so
+   nothing new reruns its checks. A third job, `retry` (`GITHUB_TOKEN` with Actions
+   write, no key), reruns the failed jobs of its `cloud-build` run
+   (`lock-watch.sh retry`), up to four attempts in all, one per watch run. With only
+   the weekly run that is a week apart, so a lock pull request that fails on an upstream
+   outage (on 2026-11-11 snapshot.ubuntu.com was unreachable for an afternoon, and before
+   `retry` the red pull request it left sat until upstream moved again) waits for the
+   next Sunday, or for a dispatch of the watch.
 4. Something moved: `propose` (environment `lock-bot`) commits the moved locks onto
    `main`'s head as `lock/watch` and opens the pull request, or refreshes the open
-   one, titled from `lock.sh summary` (`lock(linux): claude 2.1.318, go 1.26.1, apt
+   one (unless `main`'s head, read again, already holds every one of them: then it
+   closes the open one and pushes nothing), titled from `lock.sh summary` (`lock(linux): claude 2.1.318, go 1.26.1, apt
    3 packages`; several types read `lock(gis, linux): gis: ...; linux: ...`), with
    each type's `lock.sh diff` as its description, and turns on auto-merge (squash).
 5. The pull request's required check is `cloud-build`'s `gate`: the build of every
@@ -386,12 +608,14 @@ deploys; it only proposes a pull request:
    to `main` starts the deploy, which smokes once more at `-next` in Cloud Run before
    promoting.
 
-The job summary lists every pin with its locked value, upstream's newest now and its
+The job summary lists every pin the lock marks (every kind but a Homebrew pin, [Pinning a dependency](#pinning-a-dependency)) with its locked value, upstream's newest now and its
 issue's state, read with `GITHUB_TOKEN` (the bot has no Issues permission); a closed
-issue reads **closed**: remove the pin?
+issue reads **closed**: remove the pin? A lookup that fails there doesn't fail
+`resolve`, which would skip `propose` for every type: the `unresolved` job turns
+the run red for it instead.
 
 A version that breaks something never reaches `main`: its pull request stays open
-and red, which is the notification, and the next run that sees `main` or upstream
+and red once its retries are spent, which is the notification, and the next run that sees `main` or upstream
 move refreshes the same pull request rather than opening another. Fix forward (a
 toolset change on its own pull request) or pin ([below](#pinning-a-dependency));
 either way the next watch run rebases the lock onto it.
@@ -399,7 +623,7 @@ either way the next watch run rebases the lock onto it.
 The lock on `main` is the desired state, and the deploy makes Cloud Run match it. If
 a deploy fails after merge (the Cloud Run smoke catching what the hosted runner
 couldn't, such as the GPU or the mounts), `main` is ahead of what's live until it's
-fixed: the failed run notifies, and the nightly build retries.
+fixed: the failed run notifies, and the next scheduled build retries.
 
 The pull request needs a GitHub App token, not `GITHUB_TOKEN`: a pull request opened
 with `GITHUB_TOKEN` doesn't start other workflows, so its checks would never run. A
@@ -410,8 +634,10 @@ needs no bypass.
 ### The lock bot
 
 With pull requests, the bot never writes `main`: it writes its own branch and asks,
-and `main`'s ruleset (pull requests required, squash only, no force pushes or
-deletions, no bypass actors) holds for it as for anyone. What's left to guard is
+and `main`'s ruleset (pull requests required with no approvals, squash only, `gate`
+required from GitHub Actions, no force pushes or deletions, no bypass actors) holds
+for it as for anyone. The ruleset is a repository ruleset, created 2026-11-07 with
+m5; before that `main` had no protection, though this section said it did. What's left to guard is
 what it can push to its branch, and that only lands through the required checks:
 
 | Layer | What it stops |
@@ -433,21 +659,29 @@ The token is minted in the script (a JWT signed with `openssl`, then
 permissions), not by `actions/create-github-app-token`: it's about 30 lines, and it
 keeps the key out of a third-party action.
 
-Expect one or two lock pull requests a day, each merging itself within the build's
-time: Claude most weekdays, apt security updates a few times a week, Homebrew less.
+Expect one lock pull request a week (the Sunday run), merging itself within the
+build's time, carrying whatever moved in the week: Claude, apt security updates,
+Homebrew. A dispatch opens one sooner.
 
 ### Deploy: build, smoke, promote
 
 Runs only on `main`: a push, a scheduled rebuild or a manual dispatch, one type at a time
 in a `concurrency` group that queues rather than cancels.
 
-Layer caching through the Actions cache (`cache-to type=gha`), not the registry, so a
-build reads nothing back from GCP. The cache holds 10 GB per repo, shared by every
-type, and CUDA's layers alone are 4 GB, so `-gpu` types build without it (owner,
-2026-11-06): about 12 to 15 minutes from scratch, measured locally for `linux-gpu`,
-and only when something they use changed. The CPU types keep their caches.
-Raising the repo's cache limit ($0.07 per GB-month over 10 GB) would let them
-cache too. Hosted runners have about 14 GB
+Layer caching through the Actions cache (`type=gha`), not the registry, so a
+build reads nothing back from GCP. Every type caches, the `-gpu` types too, which
+needs the repo's Actions cache limit above the default 10 GB (an owner setting, $0.07
+per GB-month over 10 GB): CUDA alone is 4 GB of layers, and at 10 GB the GPU types'
+entries would evict the CPU types'. The deploy reads and writes it (`cache-from`
+and `cache-to mode=max`); the pull request check (`cloud-build.yml`) reads it only
+(`CLOUD_CACHE=read` to `scripts/cloud/bake.sh`), because a write would evict `main`'s
+entries and a pull request's cache is scoped to its own ref anyway, so it falls back
+to `main`'s. `scripts/cloud/cache-args.sh <type>|orchestrator read|readwrite` is the one
+source of the settings: a scope per build target (`<type>-tools`, `<type>`,
+`orchestrator`) and, for the base, one per type (`base-<type>`, `base-gpu-<type>`),
+since each type's lock moves its base separately. The check's `run:` step gets the
+Actions runtime variables `type=gha` needs from `crazy-max/ghaction-github-runtime`;
+the deploy's `docker/bake-action` supplies them itself. Hosted runners have about 14 GB
 of free disk, so GPU builds clear the runner's preinstalled toolchains first, the
 usual step for large images.
 
@@ -478,24 +712,30 @@ order.
 Not every image is worth rebuilding every night. Each type's `REBUILD` in
 `infra/gcp/<type>.env` puts it on one of two schedules of the deploy workflow, a
 no-cache build promoted the same way as a push's. A type without `REBUILD` is
-`nightly`, so a new one is never left off. `scripts/cloud/changed-targets.sh
---schedule <class>` lists a class's targets.
+`nightly`, so a new one is never left off. With no hourly watch that default
+now means a locked Claude that only the weekly watch moves, so a new type should
+set `REBUILD=weekly` unless it also brings the hourly cron back.
+`scripts/cloud/changed-targets.sh --schedule <class>` lists a class's targets.
 
 | Image | Rebuild cost | `REBUILD` | Claude between builds |
 | --- | --- | --- | --- |
-| `linux` | Minutes; Claude is the last layer | `nightly`: 04:07 Pacific, Tuesday to Saturday, after the weekday's Claude releases | Locked: the watch moves it within the hour, and sessions don't update it (`CLAUDE_UPGRADE=false`, m5) |
-| Orchestrator | A minute or two | Rides `nightly` (not a type, so no env file) | Baked in; rebuilt nightly |
-| `gis` | 9 GB, most of the Actions cache's 10 GB; conda-forge moves slowly | `weekly`: 05:37 Pacific, Sunday | Self-updates |
+| Orchestrator | A minute or two | Rides `nightly` (not a type, so no env file): 04:07 Pacific, Tuesday to Saturday, after the weekday's Claude releases | Baked in, the newest at each build (no lock: `docker-bake.hcl`'s `ORCHESTRATOR_CLAUDE_VERSION`, resolved by `lock.sh orchestrator-claude`); rebuilt nightly |
+| `linux` | Minutes cached, but a moved apt snapshot rebuilds every layer | `weekly` (Owner, 2026-12-03; was `nightly`) | Self-updates |
+| `gis` | 9 GB, the largest of the Actions cache's entries; conda-forge moves slowly | `weekly`: 05:37 Pacific, Sunday | Self-updates |
 | `android` | About 45 min of Packer with no layer cache, the disk capture and a smoke VM; about $0.50 in GCP | `weekly` | Self-updates |
-| `linux-gpu`, `3d-gpu` (m3) | About 12 to 15 min from scratch; `-gpu` types build without the Actions cache (CUDA is 4 GB of it) | `weekly` | Self-updates |
+| `linux-gpu`, `3d-gpu` (m3) | About 12 to 15 min from scratch, less with the Actions cache (CUDA is 4 GB of it) | `weekly` | Self-updates |
 
 The trade is build cost against how fast an image's contents move and what being
-behind costs a session. Claude, the thing that moves most, is locked on `nightly`
-types: the hourly watch proposes each release, and `gcp_runner_settings` sets
-`CLAUDE_UPGRADE=false` for them (read from `REBUILD`, so a type moved to `weekly`
-gets self-update back). On `weekly` types it updates itself at runner start, so a
-week-old `android` or `gis` image still runs today's Claude; what a week costs it is apt and Homebrew updates, which a session with
-`sudo` (`android`) or Homebrew (all) can pull when it needs one. Every type still
+behind costs a session. Claude, the thing that moves most, doesn't need a rebuild:
+on `weekly` types it updates itself at runner start, so a week-old image still runs
+today's Claude. A `nightly` type would instead run the Claude its lock baked in:
+`gcp_runner_settings` sets `CLAUDE_UPGRADE=false` for it (read from `REBUILD`, so a
+type moved to `weekly` gets self-update back, and only for `BACKEND=run`: the watch
+locks no compute type's Claude, so one keeps updating itself whatever its class).
+No type is `nightly` today. What a week costs a `weekly` image is apt and Homebrew
+updates, and apt security updates in particular: they reach `linux` weekly, not daily,
+and a Cloud Run session can't `apt-get upgrade` them (no `sudo`; Homebrew can still
+pull a tool). A session with `sudo` (`android`) can pull apt updates when it needs one. Every type still
 rebuilds on any push that touches its inputs ([above](#what-a-push-to-main-deploys)).
 `android` included: a runner fix in `images/shared` reaches every type, not only
 the cheap ones.
@@ -505,9 +745,8 @@ deploy, and keeps the "track latest" promise even if a check is wrong. Before m5
 the only way apt and Homebrew updates reach an image that nothing has pushed to.
 With m5, every scheduled build builds from the lock on `main`, without the
 layer cache: it moves nothing the lock pins (the base, apt, Claude, the
-toolchains), and picks up what it can't (Homebrew, the installers). The hourly
-watch covers `nightly` types; a weekly watch run covers every type, so a `weekly`
-type's lock moves once a week.
+toolchains), and picks up what it can't (Homebrew, the installers). The weekly
+watch run covers every type, so a type's lock moves once a week.
 
 A scheduled run can displace a push run waiting in the deploy's `concurrency` queue
 (GitHub keeps one pending run); the next push covers it, since `plan` diffs against
@@ -561,8 +800,9 @@ releases, Rust, Terraform and a custom source for Claude, with grouped pull requ
 and auto-merge. It doesn't resolve an apt dependency closure or snapshot, or Homebrew
 on Linux, so the resolver script has to exist anyway, and two bump systems feeding
 one lock is worse than one (owner, 2026-11-06). Renovate does handle the GitHub
-Actions, which are pinned by SHA ([design.md](design.md), the CI gate), and only
-those (`enabledManagers` in `.github/renovate.json`).
+Actions, which are pinned by SHA ([design.md](design.md), the CI gate), and the tools
+CI itself installs (`scripts/ci/tools.env`, through a custom regex manager), and only
+those (`enabledManagers` in `.github/renovate.json`); never what an image contains.
 
 ## Pinning a dependency
 
@@ -572,19 +812,26 @@ it's fixed. How, per source:
 
 | Dependency | Pin | Notes |
 | --- | --- | --- |
-| Base image | `FROM mirror.gcr.io/library/ubuntu:24.04@sha256:...` | The watch reports it as pinned instead of rebuilding |
-| apt package | `name=version` in `packages.txt`, resolved against the locked snapshot | The snapshot keeps old versions installable. To hold all of apt still, freeze the snapshot timestamp in the lock |
-| Homebrew formula | A versioned formula if one exists (`python@3.12`), else `brew extract --version=X <formula> lolay/tap` and name `lolay/tap/<formula>@X` in the Brewfile | `brew pin` doesn't help a fresh build. An extracted formula has no bottle, so it builds from source |
+| Base image | `BASE_IMAGE = "mirror.gcr.io/library/ubuntu:24.04@sha256:..."  # pinned: <issue URL>` in the base target's `args` in `images/cloud/docker-bake.hcl` (`base-gpu`'s CUDA image the same way): the Dockerfile is `FROM ${BASE_IMAGE}`, and the build takes the lock's digest for it (`lock.sh bake-args`) | The watch reports it as pinned instead of rebuilding |
+| apt package | `name=version  # pinned: <issue URL> snapshot=<id>` in `packages.txt` (or `build-packages.txt`), the id a snapshot.ubuntu.com timestamp whose index has that version | A snapshot's index lists each pocket's current version alone, so once Ubuntu replaces an update, the type's snapshot no longer has it (checked 2026-11-15: `noble-updates` had openssl `3.0.13-0ubuntu3.6` at 20260101T000000Z and only `3.0.13-0ubuntu3.16` at 20261101T000000Z). `snapshot=` resolves and installs that package from its own snapshot, and everything else keeps moving ([The lock](#the-lock)). Pin a package's same-version siblings too (`libssl3t64` with `openssl`): an exact-version dependency isn't pinned for you. Without `snapshot=`, the pin resolves against today's archive and holds only while Ubuntu keeps that version. To hold all of apt still, freeze the snapshot timestamp in the lock |
+| Homebrew formula | A versioned formula if one exists (`python@3.12`), else `brew extract --version=X <formula> lolay/tap` and name `lolay/tap/<formula>@X` in the Brewfile | `brew pin` doesn't help a fresh build. An extracted formula has no bottle, so it builds from source. The watch doesn't report a Homebrew pin: the lock records the formula the Brewfile names, with no `pinned` line, so the pin's issue is what tracks it; remove the pin when the issue closes |
 | `lolay/tap` formula | Revert in the tap, or add a versioned formula there | It's ours |
-| Claude Code | `CLAUDE_VERSION=2.1.317` (a version) or `stable` (the channel) | The watch then skips Claude. `nightly` types already run with `CLAUDE_UPGRADE=false`; a `weekly` type still updates itself at start, past the pin, and has no setting to stop it yet: add one (an env file key read by `gcp_runner_settings`) if a weekly pin is ever needed |
+| Claude Code | `CLAUDE_VERSION=2.1.317` (a version) | The runner types only: the orchestrator always takes the newest Claude, from its own `ORCHESTRATOR_CLAUDE_VERSION` in `docker-bake.hcl`, which no pin reaches (Owner, 2026-11-20, #83, r3.f22); the deploy's check of its flags (`check-orchestrator-flags.sh`) is what guards it. The lock holds Claude at that version, and the watch reports the pin. `stable` isn't a pin: it's a channel the watch follows, as it follows the default `latest`, resolving it each run to the version it names, with no `pinned` line; only a numbered `CLAUDE_VERSION` is a pin. A `nightly` type would run with `CLAUDE_UPGRADE=false`, but none is nightly today: every type is `weekly` and updates itself at session start, past the pin, and has no setting to stop it yet: add one (an env file key read by `gcp_runner_settings`) if a weekly pin is ever needed. Until then a pin holds the image's Claude, not a session's |
 | Rust toolchain | `RUST_TOOLCHAIN=1.91.0` (a version) or `1.91` (a minor line) in `images/toolsets/rust/install.sh` | The watch resolves within it: a minor line still takes patch releases |
-| Terraform | `TERRAFORM_VERSION=1.14.2` or `~> 1.14` in `images/toolsets/terraform/install.sh` | tenv takes the constraint as is |
-| Type tool from a release | Its version in the Dockerfile | |
+| Terraform | `TERRAFORM_VERSION=1.14.2` (a version) or `~> 1.14.0` (the 1.14 line) in `images/toolsets/terraform/install.sh` | `~>` means what it means to HashiCorp and tenv, which take the constraint as is where the lock doesn't reach: `~> 1.14.0` is >= 1.14.0, < 1.15.0, and holds the 1.14 line; `~> 1.14` is >= 1.14, < 2.0, and takes any 1.x from 1.14 on. The watch resolves within it |
+| Type tool from a release | Its `*_VERSION` default in the script that reads it, beside its `*_RELEASES` (the release rows of the lock table) | |
 
-Pins live where the dependency is declared, each with `# pinned: <issue URL>`, and the
-lock marks them pinned. The watch lists every pin in the job summary next to
+Pins live where the dependency is declared, each with `# pinned: <issue URL>` on the
+declaring line or the line above it (for Claude, anywhere in docker-bake.hcl's
+`variable "CLAUDE_VERSION"` block, `default` included), and the lock marks them
+pinned, all but Homebrew's (above), which only their issues track. The note is `#`, then `pinned:`, each followed by any spaces or tabs or
+none (`#pinned:<tab><URL>` reads as `# pinned: <URL>`), and its first word is the
+issue: `-`, or an apt pin's `snapshot=<id>` in its place, names none. `lock.sh`'s
+`pin_issue` is the one reader, for every kind of pin (r5.f12). The watch lists every pin the lock marks in the job summary next to
 upstream's current version and the issue's state, so a pin whose issue closed stands
-out instead of rotting.
+out instead of rotting. A package pinned in two lists (curl, in the base's and core's)
+is one pin; if the lists name different issues, `resolve` and `bake-args` fail rather
+than pick one, and a list that names none beside one that does gives that issue.
 
 ## Keys
 
@@ -608,12 +855,24 @@ reset of the host (`gcloud compute instances reset agent-orchestrator`), so the
 container starts again and reads it. Setting `orchestrator-image` to the digest
 already running does nothing.
 
+The file per type keeps each orchestrator pointed at its own key; it doesn't keep
+the types apart. Every type's orchestrator and hook runs in the one container as the
+one uid (`ubuntu`), with the one service account, `agent-orchestrator`, whose
+condition lets it read every `claude-env-*` secret and run every type's job. So the
+types share one trust domain: whatever runs as one type's orchestrator or hook can
+read every type's key and file. That's fine while every type serves the same owner.
+A type that serves another audience (another team, a customer) needs its own
+orchestrator container and its own service account, allowed only its own secret.
+
 ## The hook
 
 `hooks/gcp/spawn-runner`, the counterpart of `hooks/linux/spawn-runner`, same contract
 (0 submitted, 1 retry, 2 don't retry; nothing secret on stderr):
 
-1. `unset SELF_HOSTED_RUNNER_ENVIRONMENT_SECRET`.
+1. `unset SELF_HOSTED_RUNNER_ENVIRONMENT_SECRET`. A variable the orchestrator or the
+   supervisor didn't set, or a setting the env files leave out, exits 2 before
+   anything is created: every retry would find it missing too. `require` in
+   `hooks/lib.sh`, which the host hooks share.
 2. Create `gs://<bucket>/orders/$CLAUDE_RUNNER_ORDER_ID` with `ifGenerationMatch=0`
    (the Storage JSON API through `curl` with a metadata-server token, like every call
    the hook makes; no `gcloud` on the host). A 412 means this order already has an
@@ -653,19 +912,35 @@ One container image, `agent-orchestrator` (`images/cloud/orchestrator/`), runs e
 type's orchestrator. Claude's orchestrator takes one `--environment-secret-file`, so
 it's one process per type inside one container:
 
-- **Contents:** Claude Code, `curl`, `jq`, `hooks/gcp`, every `infra/gcp/*.env`, and a
+- **Contents:** Claude Code, `curl`, `jq`, `hooks/gcp` and `hooks/lib.sh`, every `infra/gcp/*.env`, and a
   supervisor script as the entrypoint. No `gcloud` (Python, around 100 MB a run): the
   hook and the supervisor call REST APIs with a metadata-server token. Small, CPU
   only, and it never runs session code.
 - **Types:** the supervisor reads every `infra/gcp/*.env` baked into the image except
   `project.env` and starts `claude self-hosted-runner orchestrator` for each, with
   `RUNNER_TYPE`, that type's `--min-idle` and `--expected-spawn-seconds`, its own
-  `--health-port` (8080 upward), and `--shutdown-drain-sec 70`.
+  `--health-port` (8080 upward), and `--shutdown-drain-sec 70`. The flags are one
+  list, `images/cloud/orchestrator/orchestrator-args.sh`. The orchestrator gets no
+  smoke and always the newest Claude, so before the deploy points the host at a new
+  image it runs that image's `claude self-hosted-runner orchestrator --help` and
+  fails unless every flag in the list is defined there
+  (`scripts/cloud/check-orchestrator-flags.sh`, r1.f10). The pull request check
+  runs the same check on the orchestrator image it builds, since the unit tests'
+  fake `claude`, which refuses any flag outside the list or one without its
+  value, reads that same list and can't catch a typo in it.
 - **Secrets:** each type's `claude-env-<type>`, read from Secret Manager at start by
   the host's service account and written to a file per type (mode 600, `/dev/shm`). The
   supervisor passes each orchestrator only its own, and the hook unsets it before
   doing anything else. A type whose secret can't be read is retried; the others
   start anyway.
+- **Readiness:** a type's orchestrator starts only once the type has something to
+  spawn: its Cloud Run job `agent-<type>`, or for a compute type an image in family
+  `agent-<type>`. A type without one is logged and skipped, as `DEPLOY=false` is, but
+  checked again every `RUNNER_WAIT_SEC` (5 minutes) on the supervisor's loop rather
+  than only at the next restart, and started once it's there. Only a 404 holds a type
+  back: any other answer is logged and the orchestrator starts, and the hook reports
+  a real problem per session. This is what lets the deploy's orchestrator job run
+  whether or not a type's build failed (r1.f3).
 - **Supervision:** restart any orchestrator that exits; forward `SIGTERM` to all of
   them; prefix each one's log lines with its type. Every 5 minutes it logs each
   orchestrator's memory (`Pss` from `/proc/<pid>/smaps_rollup`, with its child
@@ -676,9 +951,17 @@ it's one process per type inside one container:
   `MAX_RUN_DURATION_SEC` plus 5 minutes, and remove the `work-order` key from VMs
   whose guest has marked it read. The deploy's smoke VMs are left to the deploy.
   Logged as `supervisor: reaper`.
-- **Deploys:** a push to `main` that touches `hooks/gcp/**`, `images/cloud/orchestrator/**`
-  or `infra/gcp/*.env` rebuilds it and restarts it on the host. Sessions in flight are
-  unaffected: they belong to runners, not to the orchestrator.
+- **Deploys:** a push to `main` that touches `hooks/gcp/**`, `hooks/lib.sh`, `images/cloud/orchestrator/**`,
+  `infra/gcp/*.env`, its build's definition and context (`images/cloud/docker-bake.hcl`,
+  `.dockerignore`), or the two files its build mounts from elsewhere
+  (`images/cloud/base/apt-build.conf`, `images/toolsets/install-toolset.sh`) rebuilds it
+  and restarts it on the host (`scripts/cloud/changed-targets.sh` is the list). Sessions in flight are
+  unaffected: they belong to runners, not to the orchestrator. The deploy's
+  orchestrator job runs after the types and VM images, whether they passed or
+  failed: a failed type keeps its old job or image, or, on its first deploy, has
+  none, and the supervisor waits for it (readiness, above), so one broken type
+  doesn't hold back the others' hook and env changes. Running after them only
+  means a new type's first deploy finds its job when the supervisor starts.
 
 One process for all types would mean one environment for all types, with the hook
 picking an image per session. That loses the explicit choice in the picker, and
@@ -697,7 +980,8 @@ orchestrator's access is granted by that name prefix. What Terraform needs, in f
 
 The jobs need no Terraform here: the deploy workflow writes each job from its
 `infra/gcp/<type>.env` through the Cloud Run API, which is idempotent, and deletes any
-`agent-*` job labelled `managed-by=agent-images` whose env file is gone. A second Terraform in this repo (its state next to
+`agent-*` job labelled `managed-by=agent-images` whose env file is gone (deleted or
+renamed), with that type's Compute Engine VMs, in any zone, and images. A second Terraform in this repo (its state next to
 `lolay/infrastructure`'s, applied by the deploy workflow with the new digest as a
 variable) becomes worth it if the workloads grow past jobs: the Android type's
 Compute Engine templates and standby pools are the likely trigger.
@@ -707,6 +991,20 @@ bucket, VM) are committed here as a copy in `infra/gcp/project.env` for the
 workflows, per the CI configuration rule: non-secret, reviewed, and Terraform stays
 the source. It holds those outputs only; per-type settings go in the type's env
 file.
+
+A type's env file may set any key except two kinds, which `gcp_check_type`
+(`hooks/gcp/lib.sh`) refuses: `IMAGE_FAMILY` ([below](#compute-engine-vm-per-session-android-and-the-gpu-fallback)),
+and every key `project.env` sets (`PROJECT_ID`, `PROJECT_NUMBER`, `REGION`,
+`ZONE`, `NETWORK`, `SUBNET`, `ARTIFACT_REGISTRY` and the rest, read from
+`project.env` itself by `gcp_project_keys`). The project keys belong to
+`project.env` only: the reaper, the supervisor's readiness check and deploy.sh's
+Cloud Run deploy read it alone, while the hook, `job-spec.sh` and deploy.sh's vm
+commands read the type's file over it. A Cloud Run type's own `REGION` would
+have the hook run a job the deploy never wrote there, and a compute type's own
+`ZONE` would put VMs where the reaper never looks (Owner, 2026-11-21, #161). deploy.sh refuses such a type, the supervisor skips
+it, and `make cloud-test` runs the check over the real env files, so it fails its
+pull request. A type that needs another region is a design change: deploy.sh and
+the reaper would resolve the keys per type first.
 
 The GitHub side is set by hand: the lock-bot App, the `production` and `lock-bot`
 environments, and the `main` ruleset (see [The lock bot](#the-lock-bot)).
@@ -727,10 +1025,12 @@ don't care which type they're on:
   `/scratch/workspace`), downloads, intermediate files, builds. Without it, Cloud
   Run's filesystem is in memory, and every file written takes memory from the
   session. Each volume holds 1 to 100 GiB, up to ten per instance, and it's gone when
-  the execution ends, crash included. Every type gets 10 GiB for now, the default
-  quota per instance, which needs no approval; the region's 100 GiB is granted on
-  first use. The larger GIS and GPU sizes above need a quota increase
-  (`lolay/infrastructure`). `TMPDIR` and the caches (`XDG_CACHE_HOME`, pip, Homebrew)
+  the execution ends, crash included. `lolay-agents` may give an instance up to
+  200 GiB (`MaxPerInstanceEphemeralDiskSizePerProjectRegion` in `us-central1`, raised
+  from the default 10 GiB on 2026-11-10), so every size above fits. All instances in
+  the region share 500 GiB (`EphemeralDiskAllocPerProjectRegion`): a `gis` and a
+  `3d-gpu` session at once plus a handful of `linux` ones. A session that would go
+  past it doesn't start. `TMPDIR` and the caches (`XDG_CACHE_HOME`, pip, Homebrew)
   point at scratch too.
 - **Outputs** is for anything worth keeping that's too big for git: dense point
   clouds, trained models, renders, rasters. Each session writes under
@@ -762,32 +1062,21 @@ The session id comes from the session's own environment
 (`CLAUDE_CODE_REMOTE_SESSION_ID` in Anthropic's cloud sessions; m1 confirms the
 runner sets the same).
 
-**How the agent knows.** Two ways, both baked into the image, like the Linux image's
-`~/.claude/CLAUDE.md` describing the emulator today:
+**How the agent knows.** Two ways, both baked into the image:
 
-- A "This machine" `CLAUDE.md` for the cloud images, read at the start of every
-  session:
-
-  ```
-  ## Storage
-  - Work in $AGENT_SCRATCH (/scratch): a dedicated disk, deleted when this session
-    ends. Your repo is checked out there. Don't write large files elsewhere: the
-    rest of the filesystem is in memory.
-  - Keep anything over 10 MB worth keeping in $AGENT_OUTPUTS (a Cloud Storage
-    bucket, kept 30 days). Finish files on scratch, then copy them there; tell the
-    user the gs:// path.
-  - Read shared inputs from $AGENT_DATASETS (read-only).
-  - Code still goes to git: commit and push before the session ends.
-
-  ## Cost and time limit
-  - This runtime costs about $AGENT_COST_USD_PER_HOUR an hour while the session
-    runs, and the session ends at a set time (the start-of-session facts give both).
-    Before starting work you expect to take over an hour, say what it will roughly cost and whether
-    it fits before the end time. Commit and push well before the end.
-  ```
-- The same `SessionStart` hook prints one line of facts into the session's context:
+- A "This machine" `CLAUDE.md` for the cloud images
+  ([`images/cloud/runner/claude/CLAUDE.md`](../images/cloud/runner/claude/CLAUDE.md)),
+  read at the start of every session. It holds the machine's facts (disposable
+  container, no root, no Docker, scratch on disk and the rest in memory, the outputs
+  bucket and the datasets, `gh` through a shim, no gcloud or cloud credentials) and
+  one operator rule, the shared-bucket rule below. A line that is workflow advice
+  (when to push, whether to run `make doctor`, what to use instead of `gh`) stays
+  out: every user's own plugins carry that, and the test for a line is whether every
+  user of the runner would be worse off without it (Owner, 2026-12-08,
+  [runner-claude-md.md](runner-claude-md.md)).
+- The same `SessionStart` hook prints two lines of facts into the session's context:
   free space on scratch, the outputs path as `gs://...`, and what's at the top of
-  datasets.
+  datasets; then the session's limits.
 
 **Session notice: cost and time limit.** Every session opens by saying what its
 runtime costs and when it will end, for example:
@@ -803,7 +1092,11 @@ output), so the same `SessionStart` hook does it two ways:
 
 - `systemMessage` in its JSON output, which Claude Code shows to the user as a
   warning line;
-- `additionalContext` carrying the same line, so Claude knows the limits too.
+- `additionalContext` carrying the same figures as one line of facts ("Session
+  limits (the user saw them in the start-of-session notice): this session costs about
+  $0.38/hour; ends by 2:00 AM PST at the latest (in 8 h 0 min); is released after 60
+  minutes with no messages."), each part present only when its setting is, so Claude
+  knows the limits too without the notice's advice to the user.
 
 m1 found claude.ai shows the `systemMessage` line, so the `CLAUDE.md` rule that had
 Claude repeat it as its first line is gone: it only doubled the notice.
@@ -828,12 +1121,17 @@ the runner started, not only on settings. The session ends at the earliest of:
 The time shows in `AGENT_NOTICE_TZ` (in each type's env file,
 `America/Los_Angeles`), with the time remaining beside it. Near the end, the runner's
 own `--retire-at` handling releases the session cleanly after its current turn; the
-Stop hook that already asks Claude to push covers the rest.
+Stop hook that already asks Claude to push covers the rest. That reminder states a
+fact and a default ("There are uncommitted changes, and this disk is deleted when the
+session ends. Commit and push them unless the user asked you not to."), and a repo
+turns it off with `AGENT_STOP_PUSH_REMINDER=off` in its `.claude/settings.json`
+`env`: Claude Code applies a settings `env` to hook processes too (checked against
+2.1.339 with a probe hook in a throwaway project).
 
 The figure is worked out at deploy, not baked into the image, because it depends on
 the job's resources (CPU, memory, GPU, scratch disk), which change in
 `infra/gcp/<type>.env` without an image build. Every deploy, which includes every
-image build and the nightly one:
+image build and the scheduled one:
 
 1. reads the type's resources from its env file;
 2. looks up the current prices for them in `us-central1` from the Cloud Billing
@@ -863,9 +1161,16 @@ rather than failing.
 
 This changes one earlier decision: sessions now have GCP access, limited to these two
 buckets. Each execution's service account, `agent-runner`, can write
-`lolay-agents-outputs` and read `lolay-agents-datasets`, and nothing else, and every
-session can see every other session's outputs. Fine for one owner; revisit if other
-people get sessions on these runners. Nothing secret goes in either bucket.
+`lolay-agents-outputs` and read `lolay-agents-datasets`, and nothing else. The
+outputs bucket is shared: every session mounts all of it read-write
+(`storage.objectAdmin`), so any session can read, overwrite or delete any other
+session's outputs; the per-session folder is a convention. Accepted for one owner
+(Owner, 2026-11-20, #40, r1.f25), visibility and integrity both: the guard is the
+session `CLAUDE.md` (`images/cloud/runner/claude/CLAUDE.md`), which tells every
+session to read, write and delete only in its own `$AGENT_OUTPUTS` folder unless the
+user says otherwise. Revisit (`objectCreator` plus `objectViewer`, or soft delete or
+versioning on the bucket) if other people get sessions on these runners. Nothing
+secret goes in either bucket.
 
 ## The head
 
@@ -922,7 +1227,7 @@ at `0e34c0f`), deployed and tested 2026-11-06 ([m2 `android` results](#m2-androi
   reaches it through IAP, tag `packer`) and no service account. `provision.sh`
   creates the `ubuntu` user (Ubuntu's Compute Engine image has none) and runs the
   LXD image's own provisioners (`images/android/scripts`, from the same staged
-  layout), which boot the emulator once for its quickboot snapshot; then it adds the
+  layout, `images/android/staging.txt`), which boot the emulator once for its quickboot snapshot; then it adds the
   guest pieces in `gce/files`, and fails the build on any provisioner stderr. The
   image lands in family `agent-android-next`; `deploy.sh vm-promote` boots a smoke VM
   from it and only then moves it to `agent-android` (`images.patch` takes `family`),
@@ -942,7 +1247,15 @@ at `0e34c0f`), deployed and tested 2026-11-06 ([m2 `android` results](#m2-androi
 - **Hook:** after the order marker, `agent-android-<order id>` (the whole id, so two
   orders never share a name) from the family's latest image, with metadata
   `work-order`, `runner-env` (label, base dir, retire time, the runner limits) and
-  guest attributes on.
+  guest attributes on. Its boot disk is the larger of `DISK_GB` and that image's
+  size: the image is built at `DISK_GB`, and a disk can't be smaller than its image,
+  so a lowered `DISK_GB` takes effect from the next image build rather than failing
+  every insert until then (r1.f20).
+- **Image family:** always `agent-<type>` (`gcp_image_family` in `hooks/gcp/lib.sh`),
+  as a Cloud Run type's job is `agent-<type>`; the deploy, the hook and the
+  supervisor derive it. It isn't a setting: an env file's `IMAGE_FAMILY` reached
+  Packer only at the next build, so a rename broke every spawn until then, and
+  `gcp_check_type` now refuses one (r1.f20).
 - **Guest:** `agent-gce-order.service` runs once at boot as root: it writes the work
   order to `~ubuntu/.claude-runner/environment-secret` (600), writes `runner.env`
   from `runner-env` (plain `KEY=value` lines only) with `EPHEMERAL=true`, which
@@ -1079,17 +1392,109 @@ What the deploys found:
 
 ### m3 - GPU types
 
+Done 2026-11-14. What's left is in [Open items](#open-items): the GPU types' spawn
+time, the L4, and `3d-gpu`'s second 100 GiB of scratch.
+
 - Host to `e2-small`.
 - Both GPU types install the `display` toolset ([image-toolsets.md](image-toolsets.md)
   s7), which already gives `linux` and `gis` a virtual display with software OpenGL;
   m3 adds GPU rendering on top of it.
-- `linux-gpu` on an L4 first (cheaper), then RTX PRO 6000. Done when
+- `linux-gpu` on the RTX PRO 6000 (the L4 test pass was dropped: Google denied its
+  quota, 2026-11-13). Done when
   [tests/sessions/linux-gpu.md](../tests/sessions/linux-gpu.md) passes, which settles
   the open graphics question: if OpenGL and Vulkan don't run on the GPU in Cloud Run,
-  GPU types move to the Compute Engine path (G4).
+  GPU types move to the Compute Engine path (G4). Done 2026-11-13: they do
+  ([m3 `linux-gpu` results](#m3-linux-gpu-results)), so the GPU types stay on Cloud Run.
 - `3d-gpu`: COLMAP, Blender and the splatting library built for compute capability
   12.0. Done when [tests/sessions/3d-gpu.md](../tests/sessions/3d-gpu.md) passes.
-- Handoff: [handoffs/handoff-m3-gpu-types.md](handoffs/handoff-m3-gpu-types.md).
+  Done 2026-11-14 ([m3 `3d-gpu` results](#m3-3d-gpu-results)).
+
+#### m3 `linux-gpu` results
+
+Deployed 2026-11-13 by [run 43391162400](https://github.com/lolay/agent-images/actions/runs/43391162400)
+after #92 (the RTX PRO 6000) and #94 (`LAUNCH_STAGE=BETA`: a GPU job whose task
+timeout is over an hour is the Preview feature "Long running GPU jobs", and Cloud
+Run refuses it without the annotation). [tests/sessions/linux-gpu.md](../tests/sessions/linux-gpu.md)
+passed every check on an "Agent: Linux (GPU)" session (2026-11-13T17:01Z).
+
+**Cloud Run renders on the GPU**, so the GPU types stay on Cloud Run (plan s7). EGL on
+the device and surfaceless platforms, Vulkan and `vglrun` all report the RTX PRO 6000,
+and the host mounts every driver library group `agent-gpu-libs` looks for (compute,
+EGL, GLX, Vulkan, NVENC, NVDEC, OptiX).
+
+| Check | Result |
+| --- | --- |
+| Container | RTX PRO 6000 Blackwell Server Edition (97,887 MiB, compute capability 12.0), driver 580.126.20; CUDA 13.0.88; 21 vCPU, 78 GiB |
+| Deploy | Job about 22 min: build about 17 min, then the smoke execution 4 min 22 s (1 min 53 s provisioning, 1 min 37 s starting, 52 s running) |
+| CUDA | Built for `sm_120`, results match the CPU; an `sm_80`-only build fails with "no kernel image"; plain tiled matmul 7.6 TFLOPS fp32 |
+| PyTorch | 2.14.1+cu130: 8192 matmul 416 TFLOPS bf16, 78 TFLOPS fp32 (76x the CPU); a CIFAR-10 epoch in 0.87 s |
+| OpenGL through EGL | 300 frames of a 3.36M-triangle mesh at 1920x1080, 4x MSAA: 3,101 fps on the GPU, 1.8 fps on llvmpipe (1,720x) |
+| Path tracer (CUDA) | 1920x1080 at 256 spp in 0.061 s, 20 G rays/s, 133x a 21-thread OpenMP run |
+| Session notice | Idle and end time lines shown; no cost line (`AGENT_COST_USD_PER_HOUR` unset) |
+
+What it found:
+
+| Finding | Result |
+| --- | --- |
+| ffmpeg | Missing; the gpu toolset installs Ubuntu's now, and its NVENC encode passed in the next deploy's smoke (execution `agent-linux-gpu-next-hn5j4`) |
+| EGL on Xvfb | EGL's X11 platform and plain GLX on `:99` are llvmpipe (no DRI3); `vglrun` and the device or surfaceless platforms reach the GPU. In the session's `CLAUDE.md` |
+| `libcuda` | Not in the `ldconfig` cache (the mount arrives after the build); it resolves through `LD_LIBRARY_PATH`, which the CUDA base image sets and Cloud Run appends `/usr/local/nvidia/lib64` to again. Harmless; in the session's `CLAUDE.md` |
+| `XDG_RUNTIME_DIR` | Unset, so `eglinfo` and `vulkaninfo` warn; both still find the GPU |
+| The test | 1 Hz GPU sampling missed sub-second work, and CIFAR-10 took 868 s from cs.toronto.edu; the test now samples at 100 ms, loops short work, and downloads from Hugging Face |
+
+Not measured yet: a session's cold start, so `EXPECTED_SPAWN_SECONDS` stays 300.
+
+#### m3 `3d-gpu` results
+
+Deployed 2026-11-14 by [run 43541015203](https://github.com/lolay/agent-images/actions/runs/43541015203)
+after #103. [tests/sessions/3d-gpu.md](../tests/sessions/3d-gpu.md) passed on an
+"Agent: 3D (GPU)" session (2026-11-14T08:39Z, 92 minutes), after one threshold was
+retuned (below), as the test allows when the output looks right.
+
+**The whole pipeline runs on the RTX PRO 6000**: Cycles (OptiX), COLMAP's CUDA SIFT,
+matching and patch match, gsplat, and NVENC. COLMAP and gsplat's extension both
+carry `sm_120`.
+
+| Check | Result |
+| --- | --- |
+| Deploy | Job 40 min: build 33 min, then the smoke execution 4 min 56 s (3 min provisioning, 48 s starting, 67 s running). Smoke: gsplat on CUDA, COLMAP SIFT on the GPU (111,591 features), Cycles on the GPU |
+| Cycles | 120 frames at 1920x1080, 64 spp, denoised: 1.32 s a frame on the GPU, 17.4 s on the CPU (13x) |
+| Sparse | 120 of 120 registered; camera position RMSE 2.2 mm, rotation 0.012°, reprojection 0.315 px. GPU SIFT 4.1x the CPU on 10 images; the mapper (149 s) is CPU |
+| Dense | 2.5 M fused points, accuracy 1.0 cm; completeness 89.9% of the camera-visible truth (58.5% of all of it). Patch match 57 min at full resolution, 100% GPU |
+| Splats | 7,000 steps in 193 s (36 steps/s), 732 k Gaussians, 2.3 GiB peak; held-out PSNR 34.8 dB, SSIM 0.935, LPIPS 0.117; 917 fps rendering at 1080p |
+| Flythrough | 360 frames: Cycles 1.19 s a frame, splats 917 fps, `h264_nvenc`; mean PSNR 31.5 dB |
+| Outputs | 10.1 GiB copied to `$AGENT_OUTPUTS` in 328 s |
+
+What it found:
+
+| Finding | Result |
+| --- | --- |
+| Completeness | The canopies overlap, so about a third of the truth surface is hidden from every camera. The test now counts camera-visible truth and passes at 80% |
+| Capture | The spec's camera layout split into three models; the session added a coarse ground texture and pointed the 3 m passes at the ground. The test now prescribes that layout |
+| Patch match | 57 of the session's 92 minutes, and longer than a background command's limit (killed once, resumed). The test now caps it at 960 px and runs it in `tmux` |
+| The sky | Unconstrained by any capture camera, so the flythrough dipped to 11.5 dB looking along the row; the session trained a learned sky to compensate. The test now scores scene pixels only |
+| Metric packages | `lpips` and an SSIM aren't in `/opt/3d`, and shouldn't be: evaluation is the project's. The session user owns `/opt/3d`, so they go in with `uv pip install --python /opt/3d/.venv` (r4.f6); the test says how |
+| gsplat's trainer | Not in its wheel; the session wrote a small one on `gsplat.rasterization`, which the test now expects |
+| Step 7's 50% | Cycles averages 27% (each frame denoises and writes a PNG) at 99% peak; the test now reads peak |
+
+**Rerun, 2026-11-15**, on the retuned test after lolay/agent-images#110 (COLMAP's
+packages locked): every check passed in about 65 minutes against 92. Patch match at
+960 px took 26 minutes, not 57. Completeness over camera-visible truth 85.8%,
+accuracy 5.7 mm, camera position RMSE 0.93 mm (`global_mapper`), scene-only
+held-out PSNR 30.0 dB, splats at 1,086 fps. It found:
+
+- The 1.5 m passes aimed at the canopies split the capture into three models again;
+  aimed at about 1.3 m, with the ground behind the trees in frame, all 120
+  registered. The test says so now.
+- OptiX's denoiser needs `/usr/share/nvidia/nvoptix.bin`, which Cloud Run's driver
+  mount lacks; OptiX rendering and OpenImageDenoise on the GPU work.
+- `--target` installs of the metric packages pulled a second PyTorch; the test now
+  installs into `/opt/3d/.venv`, which the session user owns (r4.f6).
+- Ubuntu's Ceres has no CUDA, so the mappers' bundle adjustment is CPU only (144 s
+  for `global_mapper` here). A Ceres built with CUDA in the builder stage is the fix
+  if larger captures need it.
+
+Not measured yet: a session's cold start, so `EXPECTED_SPAWN_SECONDS` stays 300.
 
 ### m4 - Functional smoke and versions report
 
@@ -1298,22 +1703,26 @@ Pull request lolay/agent-images#48, 2026-11-06.
     arm64), then booted the emulator in 27.3 s cold and 6.2 s warm (API 37,
     x86_64).
   - Each Cloud Run type's report is in the deploy summary and kept as an artifact.
-  - Not yet shown: gpu's live smoke test, which waits on `linux-gpu`'s quota
-    (`DEPLOY=false`) or a session on an L4.
+  - Not yet shown: gpu's live smoke test, which waits on `linux-gpu`'s first
+    deploy on the RTX PRO 6000.
 
 ### m5 - Dependency watch
 
 The lock files (Homebrew recorded, never pinned; the base digest, the apt snapshot,
-Claude, Rust and Terraform pinned), the hourly watch opening one auto-merging pull
-request per run for `nightly` types, gated by m4's build and functional smoke, the
+Claude, Rust and Terraform pinned), the watch opening one auto-merging pull
+request per run (hourly for the `nightly` type, `linux`, when m5 landed; weekly for
+all since 2026-12-03, [Watch](#watch-weekly-for-all)), gated by m4's build and functional smoke, the
 narrowed lock bot, the scheduled rebuilds building from the lock, the cleanup policy
 out of dry run, and `make cloud-lock`; with the watch in place, turn off Claude's
-self-update at start (`CLAUDE_UPGRADE=false`) on the `nightly` types only
+self-update at start (`CLAUDE_UPGRADE=false`) on the `nightly` types only (none now)
 ([Rebuild cadence](#rebuild-cadence)). The schedules themselves already run. Needs m4.
 
 - Handoff: [handoffs/handoff-m5-dependency-watch.md](handoffs/handoff-m5-dependency-watch.md).
 
 #### m5 results so far
+
+These are the milestone's dated log. Its hourly-watch wording is as of when it
+landed; since 2026-12-03 the watch runs weekly ([Watch](#watch-weekly-for-all)).
 
 - **The first deploy from the locks** (run 42312876441, `main` at `10f4e44`, PR A):
   `gis` and `linux` built from their locks, passed `-next` in Cloud Run and were
@@ -1323,18 +1732,51 @@ self-update at start (`CLAUDE_UPGRADE=false`) on the `nightly` types only
   run 42314834276): every type resolved in about two minutes and matched its lock
   on `main`, so the apt snapshot held and the decision was "nothing to push". Two
   resolutions an hour apart agreeing is the stability the hourly watch needs.
-- Still to show (s13, on `main`): a lock pull request opened by the bot, merging
-  itself on `gate`, and promoted; a pin with a closed issue in the summary; a red
-  candidate refreshed rather than duplicated; a `linux` session with
-  `CLAUDE_UPGRADE=false`; the cleanup policy's first live run.
+- **PR B's deploy** (run 42425777979, `5bcaada`): `linux` and `gis` jobs rewritten
+  with no image build (only `job-spec.sh` and `hooks/gcp` changed), `-next`
+  passed, promoted; `linux`'s job now sets `CLAUDE_UPGRADE=false`. The
+  orchestrator redeployed with the new `lib.sh`.
+- **The loop, end to end, with no human** (2026-11-08). The first scheduled watch
+  run (run 42431042335; the 16:17 Pacific slot, started 16:43) resolved `linux`,
+  found Homebrew's `fmt` moved (12.2.0 to 12.2.1), and the bot opened #58,
+  `lock(linux): fmt 12.2.1`, with auto-merge on. `cloud-build` built and smoked
+  every type, `gate` passed, #58 merged itself (`27aa776`, the bot as
+  co-author), and the push deploy (run 42432105264) built `linux` from the new
+  lock, passed `-next` and promoted it. Plan's done criterion met, on a Homebrew
+  move rather than a Claude release; the path is the same.
+- **The next run** (run 42433885148; the 17:17 slot, started 17:21) resolved
+  `linux` again, matched `main`, and skipped `propose`: nothing to push.
+- **Schedules run in Pacific time.** Both runs landed in the Pacific slots, so
+  `timezone: America/Los_Angeles` is honored. GitHub started them 4 to 26
+  minutes late, so the hourly cadence is approximate.
+- **The weekly run** (run 42482181775, Sunday 2026-11-08, 04:51 Pacific) resolved
+  every type and opened #59, `lock(gis, linux-gpu): gis: fmt 12.2.1; linux-gpu:
+  fmt 12.2.1`, which merged itself. So a `weekly` type's lock moves once a week,
+  as designed.
+- **Claude releases through the loop.** In the first three days the bot opened
+  and merged seven lock pull requests (#58, #59, #60, #63, #64, #66, #69), all on
+  green `gate`, none touched by a person. Two were Claude releases: #63
+  (`claude 2.1.321, apt 2 packages`) and #64 (`claude 2.1.322`). That's the
+  milestone's done criterion as written.
+- **One failed run** (run 42673647532, 2026-11-09 10:23 Pacific): `resolve`
+  passed and set its outputs, then the run failed without creating `propose`. The
+  job logs don't say why; the run page's annotations should. The next hourly run
+  proposed the same change (#63), so nothing was lost, but if it recurs it needs
+  a root cause.
+- Still to show: a pin with a closed issue in the summary; a red candidate
+  refreshed rather than duplicated; a `linux` session showing
+  `CLAUDE_UPGRADE=false` and no upgrade at start; the cleanup policy's first
+  live run, once `cleanup_policy_dry_run = false` lands in lolay/infrastructure.
 
 ## Open items
 
 | Item | Why |
 | --- | --- |
-| Graphics libraries on Cloud Run GPUs | Decides whether a virtual head runs on Cloud Run |
-| Cold start of a multi-GB GPU image | Sets `--expected-spawn-seconds` and whether a standby is worth paying for |
-| Cloud Run GPU quota grant | New projects get a default grant; may need a request for RTX PRO 6000 |
+| GPU types' spawn time | Not measured: the deploy's smoke gives provisioning (2 to 3 minutes) and container start (1 to 2), not a queued session to its first prompt. Sets `EXPECTED_SPAWN_SECONDS` (300 now, both types) and whether a standby is worth paying for |
+| Two GPUs for both types | The quota is 2 RTX PRO 6000 across `linux-gpu` and `3d-gpu` ([gcp-infrastructure.md](gcp-infrastructure.md), "GPU quota"); what a third concurrent session does hasn't been seen |
+| L4 | Denied 2026-11-13; Gary retries. The images already carry `sm_89`, and `check.txt` checks each CUDA binary for it, so an L4 type is an env file |
+| `3d-gpu` scratch | 100 GiB; the spec wants 200. The per-instance quota allows 200, but a volume holds at most 100 and `job-spec.sh` mounts one |
+| Spirula Studio | Vulkan runs on Cloud Run's GPUs, so it can go in `3d-gpu` once its license allows redistributing the binary |
 | `android` spawn time | Not measured: the session test starts once the VM is up. Time a queued session to its first prompt, then set `EXPECTED_SPAWN_SECONDS` (240 now) |
 | Session notice on the `android` VMs | The cost and retire-time notice comes from the Cloud Run session hook; the VMs don't run it yet |
 | Outputs and datasets on the `android` VMs | gcsfuse mounts like the Cloud Run types'; left out of m2, since its test doesn't use them |

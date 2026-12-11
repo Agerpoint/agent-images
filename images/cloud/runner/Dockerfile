@@ -10,7 +10,7 @@
 FROM agent-tools AS runner
 
 # The runner (images/shared), the Claude Code settings the runner seeds into
-# every session (the shared Stop hook plus the cloud SessionStart hook), the
+# every session (the shared hooks plus the cloud SessionStart hook), the
 # cloud CLAUDE.md, the login environment, the entrypoint and the runner of the
 # toolsets' binary checks and smoke tests (on PATH, so sessions can run them too).
 RUN --mount=type=bind,source=images/shared,target=/tmp/images/shared \
@@ -18,7 +18,9 @@ RUN --mount=type=bind,source=images/shared,target=/tmp/images/shared \
 	--mount=type=bind,source=images/cloud/entrypoint.sh,target=/tmp/images/entrypoint.sh \
 	--mount=type=bind,source=images/toolsets/write-claude-md.sh,target=/tmp/images/write-claude-md.sh \
 	--mount=type=bind,source=images/toolsets/toolset-checks.sh,target=/tmp/images/toolset-checks.sh \
+	--mount=type=bind,source=images/toolsets/toolset-profile.sh,target=/tmp/images/toolset-profile.sh \
 	--mount=type=bind,source=images/toolsets/skills,target=/tmp/images/skills \
+	--mount=type=bind,source=images/cloud/base/apt-pins.sh,target=/tmp/images/apt-pins.sh \
 	<<'SCRIPT'
 set -eu
 shared=/tmp/images/shared
@@ -34,10 +36,12 @@ for hook in "$shared"/claude/hooks/*.sh "$runner"/claude/hooks/*.sh; do
 	[ -e "$hook" ] || continue
 	install -m 755 "$hook" "$HOME/.claude/hooks/$(basename "$hook")"
 done
-jq -s '.[0] * .[1]' "$shared/claude/settings.json" "$runner/claude/settings.json" >"$HOME/.claude/settings.json"
+bash "$runner/merge-settings.sh" "$shared/claude/settings.json" "$runner/claude/settings.json" >"$HOME/.claude/settings.json"
 # The cloud CLAUDE.md, with a line per toolset the type installed.
 bash /tmp/images/write-claude-md.sh "$runner/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 sudo install -m 644 "$runner/profile.sh" /etc/profile.d/agent-images.sh
+sudo install -D -m 644 /tmp/images/toolset-profile.sh /etc/agent-images/toolset-profile.sh
+sudo install -D -m 644 "$shared/profile-gh-shim.sh" /etc/agent-images/profile-gh-shim.sh
 # Interactive shells that aren't login shells read only ~/.bashrc, so it sources
 # the profile too, above Ubuntu's early return for non-interactive shells.
 { printf '# agent-images: PATH, scratch and caches (images/cloud/runner/profile.sh)\n. /etc/profile.d/agent-images.sh\n\n'; cat "$HOME/.bashrc"; } >"$HOME/.bashrc.new"
@@ -53,13 +57,19 @@ cp -R /tmp/images/skills/. "$HOME/.claude/skills/"
 sudo install -d -m 755 -o ubuntu -g ubuntu /scratch /mnt/outputs
 sudo install -d -m 755 /mnt/datasets
 # The toolsets are in; a session's own apt (on a runtime that allows sudo) reads
-# today's archive, not the build's snapshot (images/cloud/base/Dockerfile).
-sudo rm -f /etc/apt/apt.conf.d/50agent-snapshot
+# today's archive, not the build's snapshot or its pins' snapshots, with apt's
+# own error handling, not the build's (images/cloud/base/Dockerfile).
+sudo rm -f /etc/apt/apt.conf.d/50agent-snapshot /etc/apt/apt.conf.d/40agent-build
+sudo bash /tmp/images/apt-pins.sh remove
 SCRIPT
 
-# profile.sh's PATH: Homebrew (and rustup's proxies) ahead of the system.
 # Non-interactive bash (`bash -c`, scripts) reads neither profile nor bashrc,
-# only BASH_ENV.
+# only BASH_ENV, so every bash, the entrypoint's included, gets the profile's
+# PATH (images/toolsets/toolset-profile.sh) with the toolsets' entries. ENV PATH
+# is for what doesn't read the profile (`docker exec <c> cargo --version`, a
+# child that isn't bash): ~/bin and Homebrew ahead of the system, and rustup's
+# proxies, which are keg-only, so cargo and rustc are found there too. On a type
+# without the rust toolset that directory doesn't exist, which is harmless.
 ENV BASH_ENV=/etc/profile.d/agent-images.sh
 ENV PATH=/home/ubuntu/bin:/home/ubuntu/.local/bin:/home/linuxbrew/.linuxbrew/opt/rustup/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 

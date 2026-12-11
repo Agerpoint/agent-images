@@ -13,9 +13,12 @@ from support import REPO, base_env, read_env_file, write_executable
 ENTRYPOINT = REPO / "images/cloud/entrypoint.sh"
 TOOLSET_CHECKS = REPO / "images/toolsets/toolset-checks.sh"
 PROFILE = REPO / "images/cloud/runner/profile.sh"
+TOOLSET_PROFILE = REPO / "images/toolsets/toolset-profile.sh"
+RUST_PROFILE = REPO / "images/toolsets/rust/profile.sh"
+GH_SHIM_PROFILE = REPO / "images/shared/profile-gh-shim.sh"
 TOOLCHAINS = (
     "node", "pnpm", "python3", "uv", "go", "cargo", "rustc", "protoc", "buf",
-    "grpcurl", "terraform", "tflint", "actionlint", "shellcheck", "mandoc", "java",
+    "grpcurl", "terraform", "tflint", "actionlint", "shellcheck", "shfmt", "mandoc", "java",
     "cmake", "pkg-config", "gh", "sops", "age", "rg", "tmux",
 )
 
@@ -62,6 +65,9 @@ class EntrypointCase(unittest.TestCase):
         self.brew_prefix = self.tmp / "linuxbrew"
         for sub in ("Cellar", "bin"):
             (self.brew_prefix / sub).mkdir(parents=True)
+        # The rust toolset's environment, as its install.sh and record() leave it.
+        (self.toolsets / "rust.path").write_text(f"{self.brew_prefix}/opt/rustup/bin\n")
+        (self.toolsets / "rust.profile.sh").write_text(RUST_PROFILE.read_text())
         write_executable(
             self.fake_bin / "brew",
             'if [[ "$1" == --prefix ]]; then echo "$FAKE_BREW_PREFIX"; else echo "Homebrew 9.9"; fi\n',
@@ -76,6 +82,7 @@ class EntrypointCase(unittest.TestCase):
             "AGENT_DATASETS": str(self.datasets),
             "AGENT_OUTPUTS_ROOT": str(self.outputs),
             "AGENT_PROFILE": str(PROFILE),
+            "AGENT_TOOLSET_PROFILE": str(TOOLSET_PROFILE),
             "AGENT_TOOLSETS_DIR": str(self.toolsets),
             "AGENT_TOOLSET_CHECKS": str(TOOLSET_CHECKS),
             "AGENT_RUNNER_COMMAND": str(self.runner),
@@ -430,15 +437,21 @@ class ProfileTests(unittest.TestCase):
 
     def setUp(self):
         self.toolsets = Path(tempfile.mkdtemp())
+        # The rust toolset's environment: rustup's proxies in front, cargo's
+        # install bin (CARGO_HOME, on scratch) at the back.
+        (self.toolsets / "rust.path").write_text(f"{self.BREW}/opt/rustup/bin\n")
+        (self.toolsets / "rust.profile.sh").write_text(RUST_PROFILE.read_text())
 
     def tearDown(self):
         subprocess.run(["rm", "-rf", str(self.toolsets)], check=True)
 
-    def path_after(self, start_path, *, shell="sh", times=1, bash_env=False, then="printf %s \"$PATH\""):
+    def path_after(self, start_path, *, shell="sh", times=1, bash_env=False, then="printf %s \"$PATH\"", **extra):
         script = ". \"$PROFILE\"; " * times + then
         env = {"HOME": self.HOME, "HOMEBREW_PREFIX": self.BREW, "PATH": start_path,
-               "PROFILE": str(PROFILE), "AGENT_SCRATCH": "/scratch",
-               "AGENT_TOOLSETS_DIR": str(self.toolsets)}
+               "PROFILE": str(PROFILE), "AGENT_TOOLSET_PROFILE": str(TOOLSET_PROFILE),
+               "AGENT_SCRATCH": "/scratch",
+               "AGENT_TOOLSETS_DIR": str(self.toolsets),
+               "AGENT_GH_SHIM_PROFILE": str(GH_SHIM_PROFILE), **extra}
         command = [f"/bin/{shell}", "-c", script]
         if bash_env:
             env["BASH_ENV"] = str(PROFILE)
@@ -484,6 +497,65 @@ class ProfileTests(unittest.TestCase):
                 path[:4], [f"{self.HOME}/bin", f"{self.HOME}/.local/bin", "/opt/gis/bin", f"{self.BREW}/opt/rustup/bin"]
             )
             self.assertEqual(len(path), len(set(path)), f"duplicates in {path}")
+
+    def gh_shim(self, *, executable=True):
+        config = self.toolsets / "claude-config"
+        shim = config / "ccr/bin"
+        shim.mkdir(parents=True)
+        (shim / "gh").write_text("#!/bin/sh\n")
+        (shim / "gh").chmod(0o755 if executable else 0o644)
+        return str(config), str(shim)
+
+    def test_claude_code_gh_shim_goes_first(self):
+        # Claude Code's snapshot drops the shim (the env file's case), or the
+        # inherited PATH has it behind Homebrew (BASH_ENV in a nested bash).
+        config, shim = self.gh_shim()
+        for start in ("/usr/bin:/bin", f"{self.BREW}/bin:{shim}:/usr/bin:/bin"):
+            for times in (1, 3):
+                path = self.path_after(start, times=times, CLAUDE_CONFIG_DIR=config)
+                self.assertEqual(path[0], shim)
+                self.assert_front(path[1:])
+            path = self.path_after(start, bash_env=True, CLAUDE_CONFIG_DIR=config)
+            self.assertEqual(path[0], shim)
+
+    def test_no_shim_no_change(self):
+        config, shim = self.gh_shim(executable=False)
+        path = self.path_after("/usr/bin:/bin", CLAUDE_CONFIG_DIR=config)
+        self.assert_front(path)
+        self.assertNotIn(shim, path)
+
+    def test_a_child_bash_keeps_the_callers_path(self):
+        # A test puts a fake gh first and runs a bash script, which re-sources the
+        # profile through BASH_ENV: the fake has to win over the shim and Homebrew.
+        config, shim = self.gh_shim()
+        fake = self.toolsets / "fake"
+        fake.mkdir()
+        (fake / "gh").write_text("#!/bin/sh\n")
+        (fake / "gh").chmod(0o755)
+        then = f'export PATH="{fake}:$PATH"; bash -c \'printf %s "$PATH"\''
+        for start in ("/usr/bin:/bin", f"{self.BREW}/bin:{shim}:/usr/bin:/bin"):
+            path = self.path_after(start, bash_env=True, then=then, CLAUDE_CONFIG_DIR=config)
+            self.assertEqual(path[:2], [str(fake), shim])
+            self.assert_front(path[2:])
+        # Sourced by hand, too.
+        path = self.path_after("/usr/bin:/bin", then=f'export PATH="{fake}:$PATH"; . "$PROFILE"; printf %s "$PATH"',
+                               CLAUDE_CONFIG_DIR=config)
+        self.assertEqual(path[:2], [str(fake), shim])
+
+    def test_login_and_interactive_shells_set_path_up_again(self):
+        # They start from an environment that has been set up (a tmux pane in a
+        # session, `bash -l`), and still get the shim and Homebrew in front.
+        config, shim = self.gh_shim()
+        start = "/opt/caller/bin:/usr/bin:/bin"
+        for flags in ("--noprofile -l", "--norc -i"):
+            path = self.path_after(start, then=f'bash {flags} -c \'. "$PROFILE"; printf %s "$PATH"\'',
+                                   CLAUDE_CONFIG_DIR=config, AGENT_PROFILE_PATH_DONE="1")
+            self.assertEqual(path[0], shim, flags)
+            self.assert_front(path[1:])
+        # A caller can ask for it by unsetting the marker (the session-profile hook).
+        path = self.path_after(start, then='unset AGENT_PROFILE_PATH_DONE; . "$PROFILE"; printf %s "$PATH"',
+                               CLAUDE_CONFIG_DIR=config, AGENT_PROFILE_PATH_DONE="1")
+        self.assertEqual(path[0], shim)
 
     def test_toolset_profiles_are_sourced(self):
         (self.toolsets / "gis.profile.sh").write_text("export GIS_ENV=/opt/gis\n")

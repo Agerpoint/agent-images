@@ -1,6 +1,6 @@
 """The shared runner scripts every platform runs, with fake commands: claude.sh
 (the upgrade and the runner.env -> CLI flag mapping), agent-runner.sh (EPHEMERAL
-power-off) and the watchdog (its second-failure rule). Then the two GCP chains
+power-off) and the watchdog (its repair and second-failure rule). Then the two GCP chains
 end to end: job spec -> entrypoint -> claude.sh, and the compute hook -> instance
 metadata -> agent-gce-order -> claude.sh."""
 
@@ -16,10 +16,12 @@ import unittest
 from pathlib import Path
 
 from fake_gcp import FakeGcp
-from support import REPO, base_env, read_env_file, write_executable
+from support import REPO, base_env, git_env, read_env_file, write_executable
 from test_entrypoint import EntrypointCase
 
 CLAUDE_SH = REPO / "images/shared/runners/claude.sh"
+CLEAR_QUARANTINE = REPO / "images/shared/clear-quarantine.sh"
+ANTHROPIC_TEAM_ID = "Q6L2SF6YDW"
 AGENT_RUNNER = REPO / "images/shared/agent-runner.sh"
 WATCHDOG = REPO / "images/shared/agent-runner-watchdog.sh"
 JOB_SPEC = REPO / "scripts/cloud/job-spec.sh"
@@ -44,8 +46,85 @@ esac
 """
 
 
+# A fake curl for the watchdog: takes only the flags it uses (-s, -o FILE,
+# --max-time N, one URL), as curl rejects what it doesn't know (exit 2). A port
+# with a file in $FAKE_OUT/relays answers with that file's status JSON; any other
+# exits $FAKE_CURL_STATUS (7, "couldn't connect", by default).
+FAKE_CURL = r"""
+echo "$*" >>"$FAKE_OUT/curl.calls"
+out=- url=
+while (($#)); do
+	case "$1" in
+	-s) ;;
+	-o) out="$2"; shift ;;
+	--max-time) [[ "$2" =~ ^[0-9]+$ ]] || exit 2; shift ;;
+	-*) echo "curl: unknown option $1" >&2; exit 2 ;;
+	*) [[ -z "$url" ]] || exit 2; url="$1" ;;
+	esac
+	shift
+done
+[[ "$url" =~ ^http://127\.0\.0\.1:([0-9]+)/__agentproxy/status$ ]] || exit 3
+relay="$FAKE_OUT/relays/${BASH_REMATCH[1]}"
+[[ -f "$relay" ]] || exit "${FAKE_CURL_STATUS:-7}"
+if [[ "$out" == - ]]; then cat "$relay"; else cat "$relay" >"$out"; fi
+"""
+
+
 def install_fake_claude(fake_bin: Path):
     write_executable(fake_bin / "claude", FAKE_CLAUDE)
+
+
+# xattr -p|-d com.apple.quarantine <file>, on the paths listed in
+# $FAKE_OUT/quarantined: fails (1) on a file without the flag, and on any other
+# use (2), as xattr does.
+FAKE_XATTR = r"""
+echo "$*" >>"$FAKE_OUT/xattr.calls"
+(($# == 3)) && [[ "$2" == com.apple.quarantine ]] || { echo "usage: xattr [-pd] attr file" >&2; exit 2; }
+flagged="$FAKE_OUT/quarantined"
+grep -Fxq -- "$3" "$flagged" 2>/dev/null || { echo "xattr: $3: No such xattr: $2" >&2; exit 1; }
+case "$1" in
+-p) echo "0083;6743a9d2;Homebrew\ Cask;" ;;
+-d) grep -Fxv -- "$3" "$flagged" >"$flagged.new" || true; mv "$flagged.new" "$flagged" ;;
+*) echo "xattr: unknown option $1" >&2; exit 2 ;;
+esac
+"""
+
+# codesign --verify --strict -R=<requirement> <file>, for a file signed with a
+# Developer ID of team $FAKE_SIGNER_TEAM (empty: not signed). Like codesign, a
+# requirement that only asks for Apple's anchor passes any Developer ID, one that
+# names a team passes only that team (exit 3 otherwise), and other uses fail.
+FAKE_CODESIGN = r"""
+echo "$*" >>"$FAKE_OUT/codesign.calls"
+(($# == 4)) && [[ "$1" == --verify && "$2" == --strict && "$3" == -R=* && -e "$4" ]] ||
+	{ echo "codesign: unrecognized arguments" >&2; exit 2; }
+requirement="${3#-R=}" signer="${FAKE_SIGNER_TEAM-Q6L2SF6YDW}"
+[[ -n "$signer" ]] || { echo "$4: code object is not signed at all" >&2; exit 1; }
+[[ "$requirement" == "anchor apple generic"* ]] ||
+	{ echo "$4: failed to satisfy specified code requirement(s)" >&2; exit 3; }
+if [[ "$requirement" =~ certificate\ leaf\[subject\.OU\]\ =\ \"?([A-Z0-9]+)\"? ]] &&
+	[[ "${BASH_REMATCH[1]}" != "$signer" ]]; then
+	echo "$4: failed to satisfy specified code requirement(s)" >&2
+	exit 3
+fi
+"""
+
+
+def install_fake_quarantine_tools(fake_bin: Path):
+    """Fake xattr and codesign, and the shared check on PATH as the macOS image
+    installs it (agent-clear-quarantine)."""
+    write_executable(fake_bin / "xattr", FAKE_XATTR)
+    write_executable(fake_bin / "codesign", FAKE_CODESIGN)
+    (fake_bin / "agent-clear-quarantine").symlink_to(CLEAR_QUARANTINE)
+
+
+def quarantine(out: Path, path: Path):
+    with (out / "quarantined").open("a") as flagged:
+        flagged.write(f"{path}\n")
+
+
+def quarantined(out: Path) -> list:
+    flagged = out / "quarantined"
+    return flagged.read_text().splitlines() if flagged.exists() else []
 
 
 def runner_argv(out: Path) -> list:
@@ -95,7 +174,7 @@ class ClaudeShTests(unittest.TestCase):
         install_fake_claude(self.fake_bin)
         # Every Linux image has Homebrew on PATH; the fake records any call.
         write_executable(self.fake_bin / "brew", 'echo "$*" >>"$FAKE_OUT/brew.calls"\n')
-        write_executable(self.fake_bin / "xattr", 'echo "$*" >>"$FAKE_OUT/xattr.calls"\n')
+        install_fake_quarantine_tools(self.fake_bin)
         # FAKE_UNAME stands in for the kernel name; anything else is the real one.
         write_executable(
             self.fake_bin / "uname",
@@ -138,12 +217,22 @@ class ClaudeShTests(unittest.TestCase):
         self.assertIn("claude 9.9.9 (Claude Code)", result.stdout)
 
     def test_macos_upgrades_the_cask_and_clears_quarantine(self):
+        claude = self.fake_bin / "claude"
+        quarantine(self.out, claude)
         result = self.run_claude_sh(FAKE_UNAME="Darwin")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls("brew"), ["upgrade --cask claude-code@latest"])
         self.assertNotIn("update", self.calls("claude"))
-        self.assertEqual(self.calls("xattr"), [f"-p com.apple.quarantine {self.fake_bin / 'claude'}",
-                                               f"-d com.apple.quarantine {self.fake_bin / 'claude'}"])
+        self.assertEqual(len(self.calls("codesign")), 1, "verified before clearing (r1.f29)")
+        self.assertEqual(quarantined(self.out), [])
+
+    def test_macos_keeps_the_flag_on_a_claude_anthropic_did_not_sign(self):
+        quarantine(self.out, self.fake_bin / "claude")
+        result = self.run_claude_sh(FAKE_UNAME="Darwin", FAKE_SIGNER_TEAM="ABCDE12345")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(quarantined(self.out), [str(self.fake_bin / "claude")])
+        self.assertIn("claude is still quarantined; launch may prompt", result.stderr)
+        self.assertEqual(runner_argv(self.out)[0], "self-hosted-runner", "the runner still starts")
 
     def test_no_upgrade_when_turned_off(self):
         for uname in ("Linux", "Darwin"):
@@ -302,6 +391,70 @@ class ClaudeShTests(unittest.TestCase):
         self.assertEqual(self.calls("claude"), [])
 
 
+class ClearQuarantineTests(unittest.TestCase):
+    """images/shared/clear-quarantine.sh, the check the host and the macOS guest
+    run before clearing Homebrew's quarantine flag on claude (r1.f29)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.out = self.tmp / "out"
+        self.out.mkdir()
+        self.fake_bin = self.tmp / "bin"
+        install_fake_quarantine_tools(self.fake_bin)
+        self.binary = self.tmp / "Caskroom/claude-code@latest/2.1.330/claude"
+        self.binary.parent.mkdir(parents=True)
+        self.binary.write_text("")
+
+    def tearDown(self):
+        subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
+
+    def clear(self, **env):
+        return subprocess.run(
+            ["bash", str(CLEAR_QUARANTINE), str(self.binary)],
+            env=base_env(self.tmp, self.fake_bin, FAKE_OUT=str(self.out), **env),
+            capture_output=True, text=True, timeout=30)
+
+    def calls(self, name):
+        path = self.out / f"{name}.calls"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_clears_the_flag_on_an_anthropic_signed_claude(self):
+        quarantine(self.out, self.binary)
+        result = self.clear()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(quarantined(self.out), [])
+        self.assertIn(f"cleared Homebrew's quarantine on {self.binary}", result.stdout)
+        requirement = f'anchor apple generic and certificate leaf[subject.OU] = "{ANTHROPIC_TEAM_ID}"'
+        self.assertEqual(self.calls("codesign"), [f"--verify --strict -R={requirement} {self.binary}"])
+
+    def test_another_teams_developer_id_keeps_the_flag(self):
+        quarantine(self.out, self.binary)
+        result = self.clear(FAKE_SIGNER_TEAM="ABCDE12345")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(quarantined(self.out), [str(self.binary)])
+        self.assertIn(f"doesn't verify as Anthropic's (team {ANTHROPIC_TEAM_ID})", result.stderr)
+        self.assertNotIn(f"-d com.apple.quarantine {self.binary}", self.calls("xattr"))
+
+    def test_an_unsigned_claude_keeps_the_flag(self):
+        quarantine(self.out, self.binary)
+        result = self.clear(FAKE_SIGNER_TEAM="")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(quarantined(self.out), [str(self.binary)])
+
+    def test_nothing_to_do_without_the_flag(self):
+        result = self.clear(FAKE_SIGNER_TEAM="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("codesign"), [])
+        self.assertEqual(result.stdout, "")
+
+    def test_the_macos_image_installs_it_where_claude_sh_runs_it(self):
+        # Packer copies images/shared/ flat into staging; setup-user installs from there.
+        setup_user = (REPO / "images/macos/scripts/setup-user.sh").read_text()
+        self.assertIn('install -m 755 "$STAGING_DIR/clear-quarantine.sh" "$home/bin/agent-clear-quarantine"',
+                      setup_user)
+        self.assertIn("agent-clear-quarantine ", CLAUDE_SH.read_text())
+
+
 class AgentRunnerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -407,11 +560,11 @@ class WatchdogTests(unittest.TestCase):
         self.runner_env.parent.mkdir(parents=True)
         self.configure("terminate")
         self.add_session("sess1", 41234)
-        # curl exits $FAKE_CURL_STATUS: 7 is "couldn't connect", the relay is gone.
-        write_executable(
-            self.fake_bin / "curl",
-            'echo "$*" >>"$FAKE_OUT/curl.calls"\nexit "${FAKE_CURL_STATUS:-7}"\n',
-        )
+        self.relays = self.out / "relays"
+        self.relays.mkdir()
+        self.proc_net_tcp = self.tmp / "proc-net-tcp"
+        self.listen()
+        write_executable(self.fake_bin / "curl", FAKE_CURL)
         write_executable(self.fake_bin / "pkill", 'echo "$*" >>"$FAKE_OUT/pkill.calls"\n')
 
     def tearDown(self):
@@ -425,13 +578,58 @@ class WatchdogTests(unittest.TestCase):
     def add_session(self, session, port):
         (self.sessions / f"{session}.gitconfig").write_text(
             f'[http "https://github.com/"]\n\tproxy = http://127.0.0.1:{port}\n'
+            f"\tsslCAInfo = {self.ccr(session) / 'ca-bundle.crt'}\n"
         )
+
+    def ccr(self, session):
+        return self.sessions / f"{session}.claude-config/ccr"
+
+    def add_relay(self, port, session, compact=False, **fields):
+        """A live relay on port signing for session, as its status endpoint says."""
+        status = {
+            "enabled": True,
+            "port": port,
+            "caBundlePath": str(self.ccr(session) / "ca-bundle.crt"),
+            "ghShimDir": str(self.ccr(session) / "bin"),
+            "readmePath": str(self.ccr(session) / "README.md"),
+            "gitConfigInjection": False,
+            **fields,
+        }
+        text = json.dumps(status, separators=(",", ":")) if compact else json.dumps(status, indent=2)
+        (self.relays / str(port)).write_text(text + "\n")
+
+    def listen(self, *ports):
+        """/proc/net/tcp with these ports listening on 127.0.0.1, plus 8080 on every
+        address (Cloud Run's) and an established loopback connection."""
+        lines = ["  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid"]
+        rows = [(f"0100007F:{port:04X}", "0A") for port in ports]
+        rows += [("00000000:1F90", "0A"), ("0100007F:A1B2", "01")]
+        for index, (local, state) in enumerate(rows):
+            lines.append(f"   {index}: {local} 00000000:0000 {state} 00000000:00000000 00:00000000 00000000  1000")
+        self.proc_net_tcp.write_text("\n".join(lines) + "\n")
+
+    def write_session_files(self, session, port):
+        """The README and gh shim the runner writes, both naming the relay port."""
+        ccr = self.ccr(session)
+        (ccr / "bin").mkdir(parents=True)
+        readme = ccr / "README.md"
+        readme.write_text(f"Proxy at http://127.0.0.1:{port} (set via HTTPS_PROXY).\nNot 127.0.0.1:{port}9.\n")
+        shim = write_executable(ccr / "bin/gh", f'export HTTPS_PROXY="http://127.0.0.1:{port}"\n')
+        return readme, shim
+
+    def proxy(self, session="sess1"):
+        return subprocess.run(
+            ["git", "config", "-f", str(self.sessions / f"{session}.gitconfig"),
+             "--get", "http.https://github.com/.proxy"],
+            capture_output=True, text=True, check=True, env=git_env(),
+        ).stdout.strip()
 
     def run_watchdog(self, **extra):
         return subprocess.run(
             ["bash", str(WATCHDOG)],
             env=base_env(self.home, self.fake_bin, FAKE_OUT=str(self.out),
-                         XDG_CACHE_HOME=str(self.cache), **extra),
+                         XDG_CACHE_HOME=str(self.cache),
+                         AGENT_WATCHDOG_PROC_NET_TCP=str(self.proc_net_tcp), **extra),
             capture_output=True, text=True, timeout=30,
         )
 
@@ -445,7 +643,7 @@ class WatchdogTests(unittest.TestCase):
     def test_acts_on_the_second_failure_only(self):
         first = self.run_watchdog()
         self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertIn("port 41234 refused (1/2)", first.stdout)
+        self.assertIn("port 41234 refused, no live relay found (1/2)", first.stdout)
         self.assertEqual(self.pkill_calls(), [])
         self.assertIn("127.0.0.1:41234/__agentproxy/status", (self.out / "curl.calls").read_text())
 
@@ -460,6 +658,34 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(third.returncode, 0, third.stderr)
         self.assertEqual(len(self.pkill_calls()), 1, "once at the threshold, not every 30 s")
         self.assertEqual(self.counter().read_text().strip(), "3")
+
+    def test_reads_quoted_settings_as_the_shell_does(self):
+        # The cloud entrypoint writes runner.env with printf %q; read with sed, a
+        # quoted WATCHDOG_ACTION was 'terminate', quotes and all, so never acted (r1.f33).
+        base_dir = subprocess.run(
+            ["bash", "-c", 'printf %q "$1"', "-", str(self.tmp / "ws")],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        self.runner_env.write_text(f"AGENT=claude\nCLAUDE_BASE_DIR={base_dir}\nWATCHDOG_ACTION='terminate'\n")
+        self.run_watchdog()
+        result = self.run_watchdog()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("stopping the runner so the session requeues", result.stderr)
+        self.assertEqual(len(self.pkill_calls()), 1)
+
+    def test_a_runner_env_that_does_not_source_is_warned_about(self):
+        # Its WATCHDOG_ACTION=terminate is lost; the fallback to log mustn't be silent.
+        self.runner_env.write_text(f"CLAUDE_BASE_DIR={self.tmp / 'ws'}\nWATCHDOG_ACTION=terminate\nif then\n")
+        self.run_watchdog()
+        result = self.run_watchdog()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"{self.runner_env} doesn't source; using the defaults", result.stderr)
+        self.assertEqual(self.pkill_calls(), [])
+
+    def test_a_runner_env_that_sources_gives_no_warning(self):
+        self.runner_env.write_text(f"AGENT=claude\nCLAUDE_BASE_DIR={self.tmp / 'ws'}\n")
+        result = self.run_watchdog()
+        self.assertNotIn("doesn't source", result.stderr)
 
     def test_log_only_by_default(self):
         self.runner_env.write_text(f"AGENT=claude\nCLAUDE_BASE_DIR={self.tmp / 'ws'}\n")
@@ -492,6 +718,73 @@ class WatchdogTests(unittest.TestCase):
         self.assertFalse((self.out / "curl.calls").exists())
         self.assertEqual(self.pkill_calls(), [])
 
+    def test_repairs_to_the_sessions_live_relay(self):
+        readme, shim = self.write_session_files("sess1", 41234)
+        # Another session's relay listens first; only the one signing for sess1 counts.
+        self.add_session("sess2", 40000)
+        self.add_relay(40000, "sess2")
+        self.add_relay(39971, "sess1")
+        self.listen(40000, 39971)
+
+        result = self.run_watchdog()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("port 41234 refused; repaired to the session's live relay on 39971", result.stderr)
+        self.assertEqual(self.proxy(), "http://127.0.0.1:39971")
+        self.assertEqual(self.proxy("sess2"), "http://127.0.0.1:40000")
+        self.assertEqual(
+            readme.read_text(), "Proxy at http://127.0.0.1:39971 (set via HTTPS_PROXY).\nNot 127.0.0.1:412349.\n"
+        )
+        self.assertIn("127.0.0.1:39971", shim.read_text())
+        self.assertTrue(os.access(shim, os.X_OK), "the shim stays executable")
+        self.assertFalse(self.counter().exists())
+        self.assertEqual(self.pkill_calls(), [])
+
+        # Repaired, the next run finds the port answering and does nothing.
+        again = self.run_watchdog()
+        self.assertEqual((again.stdout, again.stderr), ("", ""))
+
+    def test_counts_when_no_relay_signs_for_the_session(self):
+        self.add_relay(40000, "sess2")
+        self.add_relay(39971, "sess1", enabled=False)
+        self.listen(40000, 39971)
+        first = self.run_watchdog()
+        self.assertIn("no live relay found (1/2)", first.stdout)
+        self.assertEqual(self.proxy(), "http://127.0.0.1:41234")
+        self.run_watchdog()
+        self.assertEqual(len(self.pkill_calls()), 1)
+
+    def test_ignores_a_relay_that_reports_another_port(self):
+        (self.relays / "39971").write_text(json.dumps({
+            "enabled": True, "port": 399710, "caBundlePath": str(self.ccr("sess1") / "ca-bundle.crt"),
+        }))
+        self.listen(39971)
+        self.run_watchdog()
+        self.assertEqual(self.proxy(), "http://127.0.0.1:41234")
+
+    def test_edits_only_the_sessions_own_files(self):
+        outside = self.tmp / "elsewhere/README.md"
+        outside.parent.mkdir()
+        outside.write_text("http://127.0.0.1:41234\n")
+        self.add_relay(39971, "sess1", readmePath=str(outside), ghShimDir=str(outside.parent))
+        self.listen(39971)
+        result = self.run_watchdog()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.proxy(), "http://127.0.0.1:39971")
+        self.assertEqual(outside.read_text(), "http://127.0.0.1:41234\n")
+
+    def test_finds_relays_with_lsof_on_macos(self):
+        write_executable(self.fake_bin / "uname", '[[ "$*" == "-s" ]] || exit 1\necho Darwin\n')
+        write_executable(
+            self.fake_bin / "lsof",
+            '[[ "$*" == "-nP -iTCP@127.0.0.1 -sTCP:LISTEN -Fn" ]] || { echo "lsof: bad args: $*" >&2; exit 1; }\n'
+            'printf "p501\\nf12\\nn127.0.0.1:39971\\np502\\nf3\\nn127.0.0.1:5000\\n"\n',
+        )
+        self.add_relay(39971, "sess1", compact=True)
+        self.listen()  # /proc says nothing listens: the port has to come from lsof.
+        result = self.run_watchdog()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.proxy(), "http://127.0.0.1:39971")
+
     def test_nothing_to_do_before_the_vm_is_configured(self):
         self.runner_env.unlink()
         result = self.run_watchdog()
@@ -521,7 +814,7 @@ class CloudRunChainTests(EntrypointCase):
         container = json.loads(result.stdout)["template"]["template"]["containers"][0]
         return {item["name"]: item["value"] for item in container["env"]}
 
-    def runner_flags(self, job_env: dict, upgrades: bool = False) -> dict:
+    def runner_flags(self, job_env: dict, upgrades: bool = True) -> dict:
         before = int(time.time())
         result = self.run_entrypoint(AGENT_RUNNER_COMMAND=str(self.fake_bin / "agent-runner"), **job_env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -531,8 +824,8 @@ class CloudRunChainTests(EntrypointCase):
         self.assertLessEqual(abs(retire_at - (before + timeout)), 5)
         self.assertEqual(found["--base-dir"], f"{self.scratch}/workspace")
         self.assertEqual(found["--client-label"], "linux-abc123")
-        # linux is nightly, so it runs the Claude Code its lock baked in (m5, D6);
-        # a weekly type updates itself at start.
+        # A nightly type runs the Claude Code its lock baked in (m5, D6); a weekly
+        # one (linux today) updates itself at start.
         calls = (self.out / "claude.calls").read_text().splitlines()
         if upgrades:
             self.assertIn("update", calls)
@@ -543,6 +836,10 @@ class CloudRunChainTests(EntrypointCase):
     def test_a_weekly_type_updates_claude_itself(self):
         env_dir = env_dir_without_runner_keys(self.tmp, "linux", REBUILD="weekly")
         self.runner_flags(self.job_env(env_dir), upgrades=True)
+
+    def test_a_nightly_type_runs_the_claude_its_lock_baked_in(self):
+        env_dir = env_dir_without_runner_keys(self.tmp, "linux", REBUILD="nightly")
+        self.runner_flags(self.job_env(env_dir), upgrades=False)
 
     def test_the_committed_settings_reach_the_runner(self):
         found = self.runner_flags(self.job_env())
@@ -586,6 +883,9 @@ class ComputeChainTests(unittest.TestCase):
         bin_dir.mkdir()
         shutil.copy(CLAUDE_SH, bin_dir / "agent-runner-claude")
         self.gcp = FakeGcp().__enter__()
+        # The family's image the hook sizes the boot disk from (r1.f20).
+        self.gcp.state.images["agent-android-1"] = {"name": "agent-android-1", "family": "agent-android",
+                                                    "diskSizeGb": "100"}
 
     def tearDown(self):
         self.gcp.__exit__(None, None, None)
